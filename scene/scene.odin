@@ -20,7 +20,7 @@ package scene
 //     "nextId": 4,                    ids are never reused, also across sessions
 //     "view": { "target": [x, y, z], "azimuth": 45, "viewHeight": 0.8 },
 //     "game": { "mission": "build/mission.json", "base": "mission.base.json",
-//               "origin": [x, z], "size": [w, h], "buildingsFromTerrain": true },
+//               "origin": [x, z], "size": [w, h] },
 //                                     the Commandos export, see game.odin
 //     "pixel": { "metres": 0.1, "scaleMin": 3, "scaleMax": 6 },
 //                                     the game camera's art, see pixel.odin
@@ -161,8 +161,8 @@ encode :: proc(l: Level, allocator := context.allocator) -> string {
 			vec(v.target), num(v.azimuth), num(v.view_height))
 	}
 	if g, ok := l.game.?; ok {
-		fmt.sbprintf(&b, "  \"game\": {{ \"mission\": %s, \"base\": %s, \"origin\": [%s, %s], \"size\": [%s, %s], \"buildingsFromTerrain\": %v }},\n",
-			quote(g.mission), quote(g.base), num(g.origin.x), num(g.origin.y), num(g.size.x), num(g.size.y), game_buildings(g))
+		fmt.sbprintf(&b, "  \"game\": {{ \"mission\": %s, \"base\": %s, \"origin\": [%s, %s], \"size\": [%s, %s] }},\n",
+			quote(g.mission), quote(g.base), num(g.origin.x), num(g.origin.y), num(g.size.x), num(g.size.y))
 	}
 	if ms, ok := l.map_section.?; ok do encode_map_section(&b, ms)
 	if px, ok := l.pixel.?; ok do encode_pixel(&b, px)

@@ -1,9 +1,9 @@
 package commandos_check
 
 // The Commandos export (scene/game.odin) against the game's own code: a
-// synthetic town exported by sandtable, then loaded with commandos'
-// mission.load, baked, and walked with its collision and A*. Needs a
-// commandos checkout next to sandtable:
+// synthetic town, its gameplay map built and the mission exported as the
+// editor's ctrl+E does, then loaded with commandos' mission.load and walked
+// with its collision and A*. Needs a commandos checkout next to sandtable:
 //
 //   dev/
 //     commandos/
@@ -55,56 +55,88 @@ main :: proc() {
 	at := CORNER - origin / S // the town's corner in game units
 	fmt.printfln("region %v m, town corner at game %v", size, at)
 
+	// ---- the map, as the export builds it: the car goes in as a prop ---------------
 	// a car west of the building, turned 30 degrees
-	car := at + {20, 40}
-	cw := scene.to_world(g, S, car)
+	car_local := [2]f32{20, 40}
+	car_yaw := f32(30) * math.RAD_PER_DEG
+	car_size := [3]f32{4.1, 1.5, 1.7}
+	cw := (CORNER + car_local) * S
+	props := []mapgen.Prop{mapgen.prop_from_box("1", cw, car_size.xz * S * 0.5, car_yaw, 0, car_size.y * S)}
+	tm := ter
+	gm, mstats := mapgen.build({terrain = &tm, world_scale = S, origin = g.origin, size = g.size, props = props, params = mapgen.default_params()})
+	defer gamemap.destroy(&gm)
+	fmt.printfln("mapgen: %v", mstats)
+	// the level's edits (none here) stamp the features, as the editor's export does
+	for pr in gamemap.apply_edits(&gm, nil, context.temp_allocator) do check(false, "stamp: %s", pr.message)
+	town_map := "commandos_check.town.map.json"
+	check(gamemap.save(gm, town_map) == .None, "written %s", town_map)
+	defer os.remove(town_map)
+	defer os.remove(gamemap.bin_path(town_map, context.temp_allocator))
+
 	objects := []scene.Export_Object{{
 		id = 1, asset = "../models/car/volkswagen_82.glb",
-		position = {cw.x, 0, cw.y}, rotation = {0, 30 * math.RAD_PER_DEG, 0}, scale = {1, 1, 1}, up = {0, 1, 0},
-		size_m = {4.1, 1.5, 1.7},
+		position = {cw.x, 0, cw.y}, rotation = {0, car_yaw, 0}, scale = {1, 1, 1}, up = {0, 1, 0},
+		size_m = car_size,
 	}}
-	spawn := at + {8, 40}
-	exit := at + {57, 40}
+	// positions are map metres
+	spawn := mp(&gm, {8, 40})
+	exit := mp(&gm, {57, 40})
+	car := mp(&gm, car_local)
+	post_a, post_b := mp(&gm, {10, 10}), mp(&gm, {55, 10})
 	base_text := fmt.tprintf(`{{"id": "town", "playerSpawn": {{"x": %v, "y": %v}}, "extraction": {{"x": %v, "y": %v, "radius": 2}},
 	  "guards": [{{"id": "g", "speed": 3, "pauseDuration": 1, "patrol": [{{"x": %v, "y": %v}}, {{"x": %v, "y": %v}}]}}]}}`,
-		spawn.x, spawn.y, exit.x, exit.y, at.x + 10, at.y + 10, at.x + 55, at.y + 10)
+		spawn.x, spawn.y, exit.x, exit.y, post_a.x, post_a.y, post_b.x, post_b.y)
 	base, bok := scene.parse_mission(transmute([]byte)base_text)
 	check(bok, "base parsed")
 
 	text, stats := scene.export_mission(scene.Export_Input{
-		game = g, world_scale = S, ground = ter.lo, ter = ter, objects = objects, base = base,
+		game = g, world_scale = S, ground = ter.lo, objects = objects, base = base,
 		id = "town", title = "Town", source_level = "town.json", terrain_path = "town.spz",
+		map_path = town_map, map_frame = gm.frame, game_map = &gm,
 	})
 	fmt.printfln("export: %v", stats)
+	check(stats.props == 1 && len(stats.dropped) == 0, "one prop, nothing dropped")
 	path := "commandos_check.mission.json"
 	defer os.remove(path)
 	check(os.write_entire_file(path, transmute([]byte)text) == nil, "written %s", path)
 
 	// ---- the game's side ---------------------------------------------------------
 	m, lok := mission.load(path)
-	check(lok, "commandos mission.load")
+	check(lok, "commandos mission.load, with its map")
+	if !lok {
+		fmt.printfln("\n%d failed", fails)
+		os.exit(1)
+	}
+	defer mission.destroy(&m)
 	b := mission.bounds(&m)
-	check(b.width == math.ceil(size.x) && b.height == math.ceil(size.y), "bounds %v", b)
+	check(b.width == f32(gm.w) * gm.cell && b.depth == f32(gm.h) * gm.cell, "bounds from the map %v", b)
 	check(len(m.guards) == 1 && m.extraction.radius == 2, "gameplay from the base")
-	fmt.printfln("baked: %d solids, %d circles", len(m.geometry.solids), len(m.geometry.circles))
-	check(len(m.geometry.solids) == stats.buildings + stats.cover, "every building and cover rect is a solid")
 
-	inside := at + {40, 40}
-	check(mission.point_collides(&m, {inside.x, inside.y}, 0.4), "the captured building blocks at %v", inside)
-	check(mission.point_collides(&m, {car.x, car.y}, 0.4), "the car blocks at its centre %v", car)
-	nose := car + {math.cos(f32(30) * math.RAD_PER_DEG), -math.sin(f32(30) * math.RAD_PER_DEG)} * 1.8
-	check(mission.point_collides(&m, {nose.x, nose.y}, 0.1), "and at its turned nose %v", nose)
-	beside := car + {0, 3}
-	check(!mission.point_collides(&m, {beside.x, beside.y}, 0.4), "the street beside it is open %v", beside)
-	check(!mission.point_collides(&m, {spawn.x, spawn.y}, 0.8), "the spawn is open")
+	blocked :: proc(m: ^mission.Mission, p: [2]f32) -> bool {
+		hit, _ := mission.step_collides(m, {p.x, p.y}, mission.MAP_BODY_RADIUS, 0)
+		return hit
+	}
+	inside := mp(&gm, {40, 40})
+	check(blocked(&m, inside), "the captured building blocks at %v", inside)
+	check(blocked(&m, car), "the car blocks at its centre %v", car)
+	nose := mp(&gm, car_local + [2]f32{math.cos(car_yaw), -math.sin(car_yaw)} * 1.8)
+	check(blocked(&m, nose), "and at its turned nose %v", nose)
+	// north of it: south, the 1.2 m low wall (x 20..21, z 42..58) blocks, as it should
+	beside := mp(&gm, car_local + {0, -3})
+	check(!blocked(&m, beside), "the street beside it is open %v", beside)
+	low := mp(&gm, {20.5, 45})
+	check(blocked(&m, low), "the low wall blocks walking %v", low)
+	check(!blocked(&m, spawn), "the spawn is open")
 
 	// A*: spawn -> extraction must go round the building, not through it
-	p := nav.find_path(&m, {spawn.x, spawn.y}, {exit.x, exit.y}, 0.8)
+	p := nav.find_path(&m, {spawn.x, spawn.y}, {exit.x, exit.y})
+	defer nav.path_destroy(&p)
 	check(p.found, "A* finds a way from the spawn to the extraction (%d points)", len(p.points))
+	lo, hi := mp(&gm, {30.5, 30.5}), mp(&gm, {49.5, 49.5})
 	through := false
 	length: f32
 	for q, i in p.points {
-		if q.x > at.x + 30.5 && q.x < at.x + 49.5 && q.y > at.y + 30.5 && q.y < at.y + 49.5 do through = true
+		if q.x > lo.x && q.x < hi.x && q.y > lo.y && q.y < hi.y do through = true
 		if i > 0 do length += math.hypot(q.x - p.points[i - 1].x, q.y - p.points[i - 1].y)
 	}
 	check(!through, "the path does not cross the building")
@@ -133,11 +165,6 @@ gameplay_map :: proc(ter: terrain.Terrain, g: scene.Game, at: [2]f32) {
 	check(stats.buildings == 1, "the building")
 	check(stats.low == 1, "the low wall, from object cells")
 
-	// local town metres -> map metres
-	mp :: proc(m: ^gamemap.Map, local: [2]f32) -> [2]f32 {
-		w := (CORNER + local) * S
-		return gamemap.world_to_map(m.frame, {w.x, 0, w.y}).xy
-	}
 	// the ladder against the building's west wall as the map has it (its
 	// footprint, not the capture's exact edge): foot a cell outside, top a
 	// cell inside
@@ -167,17 +194,17 @@ gameplay_map :: proc(ter: terrain.Terrain, g: scene.Game, at: [2]f32) {
 	  "guards": [{{"id": "g", "speed": 0, "patrol": [{{"x": %v, "y": %v}}]}}]}}`, spawn.x, spawn.y, post.x, post.y)
 	base, _ := scene.parse_mission(transmute([]byte)base_text)
 	text, _ := scene.export_mission(scene.Export_Input{
-		game = g, world_scale = S, ground = ter.lo, ter = ter, base = base,
+		game = g, world_scale = S, ground = ter.lo, base = base,
 		id = "slice", source_level = "town.json", terrain_path = "town.spz",
-		map_path = map_path, map_frame = m.frame,
+		map_path = map_path, map_frame = m.frame, game_map = &m,
 	})
 	path := "commandos_check.slice.mission.json"
 	defer os.remove(path)
 	check(os.write_entire_file(path, transmute([]byte)text) == nil, "written %s", path)
 
 	lvl, ok := mission.load(path)
-	check(ok && lvl.has_map, "commandos mission.load with its map")
-	if !ok || !lvl.has_map do return
+	check(ok, "commandos mission.load with its map")
+	if !ok do return
 	b := mission.bounds(&lvl)
 	check(b.width == f32(m.w) * m.cell, "bounds from the map: %v", b)
 
@@ -212,7 +239,13 @@ gameplay_map :: proc(ter: terrain.Terrain, g: scene.Game, at: [2]f32) {
 	check(w.player.position.x > before.x + 3 && abs(w.player.h - 10) < 0.2, "and walks across it")
 }
 
-// A world sharing the mission's geometry and map: free its guards only.
+// Local town metres -> map metres.
+mp :: proc(m: ^gamemap.Map, local: [2]f32) -> [2]f32 {
+	w := (CORNER + local) * S
+	return gamemap.world_to_map(m.frame, {w.x, 0, w.y}).xy
+}
+
+// A world sharing the mission's map: free its guards only.
 actorless_destroy :: proc(w: ^game.World) {
 	actors.guards_destroy(w.guards)
 	w.guards = nil

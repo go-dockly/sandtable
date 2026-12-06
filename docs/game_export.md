@@ -1,37 +1,33 @@
 # Exporting a level to Commandos
 
 **What it does:**
-- **`ctrl+E`** (`cmd+E` on a Mac) writes `levels/krakow.mission.json`, a mission commandos loads unchanged with its own `mission.load`.
-- **Krakow's buildings become solid in the game.** The terrain's structure cells (2 m and more above the ground) are put on the game's 1 m grid and merged into rectangles, so the player can't walk through them and guards can't see through them.
-- **Cars block movement and sight.** The game only has axis-aligned boxes, so each car's turned footprint is traced as `crate` rectangles at 25 cm. A car turned by a multiple of 90° is exactly one rectangle.
-- **Your gameplay stays yours.** Put spawn, extraction, objective, walls and guards in `levels/krakow.mission.base.json`. The export merges into it and never changes it, so you can re-export any time. Without a base file you get a walkable map with a spawn on open ground near the middle.
-- **`props`** lists every car with its model, position, height, yaw and size, ready for drawing the GLBs in the game later. The game ignores it for now.
-- **1 game unit = 1 metre.** That matches the game, where a guard is 0.8 across.
-- **Fixed coordinates.** The game region is saved in the level, so adding a car later doesn't shift anything. By default it's the whole terrain. Edit `origin` and `size` under `game` in the level to cut out a smaller map.
-- **The HUD shows the cursor in game coordinates**, so you can read off spawn and patrol points to type into the base file.
+- **`ctrl+E`** (`cmd+E` on a Mac) writes the level's `build/`: the gameplay map (`map.json` and `map.bin`) and `mission.json`, which names it in `"map"`. commandos loads the mission unchanged with its own `mission.load`.
+- **The game plays every mission on its map.** commandos refuses a mission without one; there is no 2D fallback any more. So a level with no capture, and so no terrain to build a map from, does not export: the editor says so and writes nothing.
+- **Everything solid is in the map, at its real height.** Krakow's buildings, walls and trees, low walls and hedges, and the placed cars (as props) are map features, stamped into the map's cells and sight spans. The game draws them as tall as they are, and blocks movement and sight with the same data.
+- **Your gameplay stays yours.** Put spawn, extraction, objective and guards in `levels/krakow/mission.base.json`. The export merges into it and never changes it, so you can re-export any time. Without a base file you get no guards and a spawn on open ground of the map, near its middle.
+- **2D keys are dropped.** The game no longer reads `coordinateSpace`, `buildings`, `walls` or `cover`. If the base file has them, the export leaves them out and says which; make them map edits (`Volume`, `Building`) instead.
+- **`props`** lists every car with its model, position, height, yaw and size, for drawing the GLBs in the game later. Their solids are already in the map.
+- **Map metres.** Positions are metres in the map's frame, the region turned by the map's yaw. The game region and the yaw are saved in the level, so adding a car later doesn't shift anything. By default the region is the whole terrain; edit `origin` and `size` under `game` in the level to cut out a smaller map.
+- **The HUD shows the cursor in map metres**, so you can read off spawn and patrol points to type into the base file.
 
 **To play it** (commandos takes the mission as its argument):
 
 ```
 cd ../commandos
-odin run . -- ../sandtable/levels/krakow.mission.json
+odin run . -- ../sandtable/levels/krakow/build/mission.json
 ```
 
-**How it tested:**
-- **Unit tests:** `odin test scene`, 13 pass (6 new). They cover:
-  - Merged rectangles cover random masks exactly.
-  - Turned footprints have the right area and stay within the car, and quarter turns are exact.
-  - The captured building appears in the right place with the right height, at scale 1 and at Krakow's 0.005.
-  - The merge with a base mission keeps the gameplay, other keys and integers.
-  - Saving the region in the level round-trips.
-- **Against the game itself:** `odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.` runs 15 checks, all passing. It exports a town with a building and a car turned 30°, then uses commandos' own code to:
-  - load the mission with `mission.load` and bake it
-  - check that the building, the car's centre and its nose block, and the street beside the car is open
-  - find a route with the game's A* from spawn to extraction, around the building, 63 m against 49 m in a straight line
-- `odin test editor` (13) and `odin test terrain` (9) still pass, and `odin check .` is clean.
+**How it is tested:**
+- **Unit tests:** `odin test scene -collection:cmd=../commandos`, 17 pass. For the export they cover:
+  - The merge with a base mission keeps the gameplay, other keys and integers, names the map, and drops and reports the 2D keys.
+  - Without a base, the spawn lands on open ground of a map built from the test town.
+  - Saving the region in the level round-trips, and an older level with `buildingsFromTerrain` still loads.
+- **Against the game itself:** `odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.` runs 29 checks, all passing. It builds a town's map with a building, a low wall and a car turned 30°, exports the mission as `ctrl+E` does, then uses commandos' own code to:
+  - load the mission and its map with `mission.load`
+  - check that the building, the car's centre and its nose, and the low wall block, and the street beside the car is open
+  - find a route with the game's A* from spawn to extraction around the building, 62 m against 49 m in a straight line
+  - play the gameplay-map slice: sight over a low wall but not someone crouching behind it, and a ladder onto a roof
 
 **Things to know:**
-- Trees count as structures too, so a tree canopy becomes a block. A tree-lined street may need a hand-drawn region, or a later filter.
-- Pathfinding in the game scans the whole grid, so a region much over 200 × 200 m makes guards slow to replan. The export warns you.
-- The game draws every building 4 m tall. The export writes the real `height`, but the game doesn't use it yet.
-- The first export records the region in the level; save the level (`ctrl+S`) to keep it.
+- The game's A* slows down on a region much over 200 × 200 m. The export warns you.
+- The first export records the region and the map's yaw in the level; save the level (`ctrl+S`) to keep them.

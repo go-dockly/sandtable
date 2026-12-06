@@ -1,11 +1,12 @@
 package scene
 
-// Level -> Commandos mission (algo-boyz/commandos, mission/mission.odin).
+// Level -> Commandos mission (go-dockly/commandos, mission/mission.odin).
 //
-// The game plays in 2D, top-down: a coordinateSpace of width x height units,
-// x and y from the top-left corner, drawn in 3D as (x, height, y). One unit is
-// a metre there (a guard is 0.8 across, a building 4 tall), so the export maps
-// one metre of the capture to one unit:
+// The game plays every mission on its gameplay map (mapgen, written beside
+// the mission): the map holds everything solid, with real heights, and the
+// mission names it in "map". Positions are map metres, the region turned by
+// the map's yaw (export_to_game); without a frame (tests), the region's own
+// axes, one metre of the capture to one unit:
 //
 //   game x = (world x - origin.x) / worldScale
 //   game y = (world z - origin.z) / worldScale
@@ -16,18 +17,17 @@ package scene
 // coordinate a designer has typed into the mission.
 //
 // What the game gets, merged into the designer's own mission.base.json
-// (spawn, guards, objective, walls: everything sandtable does not know about):
+// (spawn, guards, objective: everything sandtable does not know about):
 //
-//   buildings  the capture's structures (terrain cells 2 m and more above the
-//              ground: buildings, walls, also trees) on a 1 m grid, merged
-//              into rectangles, so the player cannot walk through Krakow and
-//              guards cannot see through it. "height" is extra: metres.
-//   cover      each placed object's footprint as "crate" rectangles: the game's
-//              solids are axis-aligned, so a turned car is traced at 25 cm.
-//              Crates block movement and sight, as a car should.
+//   map        the gameplay map, relative to the mission. Required: the game
+//              refuses a mission without one.
 //   props      every object, for drawing its GLB later: asset, position,
-//              elevation, yaw, scale, tilt, size. The game ignores it for now.
+//              elevation, yaw, scale, tilt, size. Their solids are in the map.
 //   sandtable  where it came from and how to map back.
+//
+// The 2D keys commandos no longer reads (coordinateSpace, buildings, walls,
+// cover) are dropped from the base, and the export says which: solids belong
+// in the map, as edits.
 
 import "core:encoding/json"
 import "core:fmt"
@@ -46,12 +46,6 @@ Game :: struct {
 	base:      string, // the designer's mission it is merged into, relative to the level; "" none
 	origin:    [2]f32, // world x, z of game (0, 0)
 	size:      [2]f32, // metres = game units
-	buildings: Maybe(bool) `json:"buildingsFromTerrain"`, // default true
-}
-
-game_buildings :: proc(g: Game) -> bool {
-	b, has := g.buildings.?
-	return b if has else true
 }
 
 // The region of a terrain, for a level that has no game section yet: all of
@@ -108,149 +102,14 @@ Export_Object :: struct {
 }
 
 Export_Stats :: struct {
-	buildings:      int, // rectangles from the terrain
-	cover:          int, // rectangles from objects
 	props:          int,
-	outside:        int, // objects outside the region: not exported
-	grid_w, grid_h: int, // the game's navigation grid, cells
+	outside:        int,      // objects outside the region: not exported
+	grid_w, grid_h: int,      // the region, whole metres
+	dropped:        []string, // the base's 2D keys, not written: the game ignores them
 }
 
-Rect :: struct {
-	x, y, w, h: f32,
-}
-
-// ---------------------------------------------------------------------------
-// Rectangles from a mask
-// ---------------------------------------------------------------------------
-
-// Covers the set cells of a w x h mask (row-major, row = y) with rectangles,
-// greedily: the widest run from the first free cell, grown down while the
-// rows below have the same run free. Exact (every set cell covered once, no
-// unset cell covered), few rectangles for blocky shapes. Cells, not metres.
-merge_rects :: proc(mask: []bool, w, h: int, allocator := context.allocator) -> [][4]int {
-	out := make([dynamic][4]int, allocator)
-	used := make([]bool, len(mask), context.temp_allocator)
-	free :: proc(mask, used: []bool, i: int) -> bool {return mask[i] && !used[i]}
-	for y in 0 ..< h {
-		for x in 0 ..< w {
-			if !free(mask, used, y * w + x) do continue
-			rw := 1
-			for x + rw < w && free(mask, used, y * w + x + rw) do rw += 1
-			rh := 1
-			grow: for y + rh < h {
-				for k in 0 ..< rw {
-					if !free(mask, used, (y + rh) * w + x + k) do break grow
-				}
-				rh += 1
-			}
-			for j in 0 ..< rh {
-				for k in 0 ..< rw do used[(y + j) * w + x + k] = true
-			}
-			append(&out, [4]int{x, y, rw, rh})
-		}
-	}
-	return out[:]
-}
-
-// ---------------------------------------------------------------------------
-// Captured structures -> buildings
-// ---------------------------------------------------------------------------
-
-BUILDING_CELL_M    :: f32(1)   // the game's navigation cell
-BUILDING_MIN_AREA  :: f32(2)   // m²: lamp posts, stray splats
-BUILDING_SUBSAMPLE :: 2        // per side, per cell: a cell is solid if half its samples are structure
-
-// The capture's structures in the region as game rectangles, with the
-// tallest structure in each one (metres above the ground).
-buildings_from_terrain :: proc(
-	t: terrain.Terrain, g: Game, world_scale: f32, allocator := context.allocator, frame: Maybe(gamemap.Frame) = nil,
-) -> (rects: []Rect, heights: []f32) {
-	gw := int(math.ceil(g.size.x / BUILDING_CELL_M))
-	gh := int(math.ceil(g.size.y / BUILDING_CELL_M))
-	if !terrain.valid(t) || gw <= 0 || gh <= 0 do return nil, nil
-	mask := make([]bool, gw * gh, context.temp_allocator)
-	tall := make([]f32, gw * gh, context.temp_allocator)
-	S :: BUILDING_SUBSAMPLE
-	for y in 0 ..< gh {
-		for x in 0 ..< gw {
-			hits := 0
-			for sj in 0 ..< S {
-				for si in 0 ..< S {
-					gp := [2]f32{
-						(f32(x) + (f32(si) + 0.5) / S) * BUILDING_CELL_M,
-						(f32(y) + (f32(sj) + 0.5) / S) * BUILDING_CELL_M,
-					}
-					wp := export_to_world(g, world_scale, frame, gp)
-					c, inside := terrain.cell_index(t, wp.x, wp.y)
-					if !inside || t.class[c] != .Structure do continue
-					hits += 1
-					tall[y * gw + x] = max(tall[y * gw + x], (t.surface[c] - t.ground[c]) / world_scale)
-				}
-			}
-			mask[y * gw + x] = hits * 2 >= S * S
-		}
-	}
-	cells := merge_rects(mask, gw, gh, context.temp_allocator)
-	out := make([dynamic]Rect, allocator)
-	hs := make([dynamic]f32, allocator)
-	for r in cells {
-		area := f32(r[2] * r[3]) * BUILDING_CELL_M * BUILDING_CELL_M
-		if area < BUILDING_MIN_AREA do continue
-		top: f32
-		for j in 0 ..< r[3] {
-			for k in 0 ..< r[2] do top = max(top, tall[(r[1] + j) * gw + r[0] + k])
-		}
-		append(&out, Rect{f32(r[0]) * BUILDING_CELL_M, f32(r[1]) * BUILDING_CELL_M, f32(r[2]) * BUILDING_CELL_M, f32(r[3]) * BUILDING_CELL_M})
-		append(&hs, top)
-	}
-	return out[:], hs[:]
-}
-
-// ---------------------------------------------------------------------------
-// Placed objects -> cover
-// ---------------------------------------------------------------------------
-
-FOOTPRINT_CELL_M :: f32(0.25)
-
-// A turned rectangle (centre, half size in its own x / z, yaw as raylib's
-// MatrixRotateY) as axis-aligned rectangles: the cells of a 25 cm grid whose
-// centres are inside it, merged. Unturned (yaw a multiple of 90°): exactly one.
-footprint_rects :: proc(center: [2]f32, half: [2]f32, yaw: f32, allocator := context.allocator) -> []Rect {
-	if half.x <= 0 || half.y <= 0 do return nil
-	cs, sn := math.cos(yaw), math.sin(yaw)
-	// quarter turns: one exact rectangle (no grid rounding)
-	q := yaw / (math.PI / 2)
-	if abs(q - math.round(q)) < 1e-4 {
-		h := half
-		if int(math.round(q)) %% 2 == 1 do h = {half.y, half.x}
-		out := make([]Rect, 1, allocator)
-		out[0] = Rect{center.x - h.x, center.y - h.y, h.x * 2, h.y * 2}
-		return out
-	}
-	// world offset of local (u, v): (cs u + sn v, -sn u + cs v)
-	ex := abs(cs) * half.x + abs(sn) * half.y
-	ez := abs(sn) * half.x + abs(cs) * half.y
-	C :: FOOTPRINT_CELL_M
-	x0 := math.floor((center.x - ex) / C) * C
-	y0 := math.floor((center.y - ez) / C) * C
-	w := int(math.ceil((center.x + ex - x0) / C))
-	h := int(math.ceil((center.y + ez - y0) / C))
-	mask := make([]bool, w * h, context.temp_allocator)
-	for j in 0 ..< h {
-		for i in 0 ..< w {
-			d := [2]f32{x0 + (f32(i) + 0.5) * C, y0 + (f32(j) + 0.5) * C} - center
-			u := cs * d.x - sn * d.y
-			v := sn * d.x + cs * d.y
-			mask[j * w + i] = abs(u) <= half.x && abs(v) <= half.y
-		}
-	}
-	cells := merge_rects(mask, w, h, context.temp_allocator)
-	out := make([]Rect, len(cells), allocator)
-	for r, k in cells {
-		out[k] = Rect{x0 + f32(r[0]) * C, y0 + f32(r[1]) * C, f32(r[2]) * C, f32(r[3]) * C}
-	}
-	return out
-}
+// Keys of the base the game no longer reads: its solids are in the map.
+DROPPED_KEYS :: [?]string{"coordinateSpace", "buildings", "walls", "cover"}
 
 // ---------------------------------------------------------------------------
 // The mission
@@ -260,14 +119,14 @@ Export_Input :: struct {
 	game:         Game,
 	world_scale:  f32,
 	ground:       f32,             // world height of game height 0 (the terrain's lowest ground)
-	ter:          terrain.Terrain, // structures -> buildings, if valid and game.buildings
 	objects:      []Export_Object,
 	base:         json.Value,      // the designer's mission, parsed; nil: none
 	id, title:    string,          // used when the base has none
 	source_level: string,          // the level, relative to the mission file
 	terrain_path: string,          // the capture, relative to the mission file
-	map_path:     string,          // the gameplay map, relative to the mission file; "" none
+	map_path:     string,          // the gameplay map, relative to the mission file: required by the game
 	map_frame:    Maybe(gamemap.Frame), // its frame: the mission is written in map metres
+	game_map:     ^gamemap.Map,         // the map itself, for a spawn on open ground; nil: the region's middle
 	pixel:        Maybe(Pixel),         // the level's art size and zoom band, for the game's camera
 }
 
@@ -275,8 +134,8 @@ Export_Input :: struct {
 // keys follow in name order, then props and sandtable.
 @(private)
 MISSION_KEYS :: [?]string{
-	"id", "title", "version", "terrain", "coordinateSpace", "playerSpawn",
-	"extraction", "objective", "buildings", "walls", "cover", "guards", "routes",
+	"id", "title", "version", "terrain", "playerSpawn",
+	"extraction", "objective", "guards", "routes",
 }
 
 export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (text: string, stats: Export_Stats) {
@@ -287,15 +146,6 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 	stats.grid_w = int(math.ceil(g.size.x))
 	stats.grid_h = int(math.ceil(g.size.y))
 
-	// ---- generated geometry ----------------------------------------------------
-	buildings: []Rect
-	heights: []f32
-	if terrain.valid(in_.ter) && game_buildings(g) {
-		buildings, heights = buildings_from_terrain(in_.ter, g, ws, frame = in_.map_frame)
-	}
-	stats.buildings = len(buildings)
-
-	cover := make([dynamic]Rect)
 	props := make([dynamic]string)
 	for o in in_.objects {
 		c := export_to_game(g, ws, in_.map_frame, o.position.xz)
@@ -305,35 +155,17 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 		}
 		size := o.size_m * o.scale
 		yaw := export_yaw(in_.map_frame, o.rotation.y)
-		for r in footprint_rects(c, size.xz * 0.5, yaw) do append(&cover, r)
 		append(&props, fmt.tprintf(
 			`{{"id": %d, "asset": %s, "x": %s, "y": %s, "elevation": %s, "yaw": %s, "scale": %s, "up": %s, "size": %s}}`,
 			o.id, quote(o.asset), num(mm(c.x)), num(mm(c.y)), num(mm((o.position.y - in_.ground) / ws)),
 			num(yaw), vec(o.scale), vec(o.up), vec(size),
 		))
 	}
-	stats.cover = len(cover)
 	stats.props = len(props)
 
-	// ---- the base's lists, plus ours ---------------------------------------------
-	items :: proc(base: json.Object, key: string) -> [dynamic]string {
-		out := make([dynamic]string)
-		if arr, ok := base[key].(json.Array); ok {
-			for v in arr do append(&out, compact(v))
-		}
-		return out
-	}
-	b_list := items(base, "buildings")
-	for r, k in buildings {
-		append(&b_list, fmt.tprintf(
-			`{{"id": "terrain-%d", "x": %s, "y": %s, "w": %s, "h": %s, "height": %s}}`,
-			k + 1, num(r.x), num(r.y), num(r.w), num(r.h), num(math.round(heights[k] * 10) / 10),
-		))
-	}
-	c_list := items(base, "cover")
-	for r in cover {
-		append(&c_list, fmt.tprintf(`{{"type": "crate", "x": %s, "y": %s, "w": %s, "h": %s}}`, num(cm(r.x)), num(cm(r.y)), num(cm(r.w)), num(cm(r.h))))
-	}
+	dropped := make([dynamic]string)
+	for k in DROPPED_KEYS do if k in base do append(&dropped, k)
+	stats.dropped = slice.clone(dropped[:], allocator)
 
 	// ---- writing -------------------------------------------------------------------
 	b := strings.builder_make()
@@ -374,22 +206,14 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 			if px, ok := in_.pixel.?; ok {
 				key(&b, &first, "pixel"); strings.write_string(&b, pixel_json(px))
 			}
-		case "coordinateSpace":
-			key(&b, &first, k)
-			fmt.sbprintf(&b, `{{"width": %s, "height": %s, "origin": "top-left", "plane": "top-down"}}`,
-				num(math.ceil(g.size.x)), num(math.ceil(g.size.y)))
 		case "playerSpawn":
 			key(&b, &first, k)
 			if v, ok := base[k]; ok {
 				strings.write_string(&b, compact(v))
 			} else {
-				p := free_spot(buildings, cover[:], g.size)
+				p := free_spot(in_.game_map, g.size)
 				fmt.sbprintf(&b, `{{"x": %s, "y": %s}}`, num(p.x), num(p.y))
 			}
-		case "buildings":
-			key(&b, &first, k); list(&b, b_list[:])
-		case "cover":
-			key(&b, &first, k); list(&b, c_list[:])
 		case:
 			v, ok := base[k]
 			if !ok do continue
@@ -405,8 +229,10 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 	}
 	// whatever else the designer keeps in the base, by name
 	known := MISSION_KEYS
+	gone := DROPPED_KEYS
 	rest := make([dynamic]string)
 	outer: for k in base {
+		for d in gone do if d == k do continue outer
 		if k == "props" || k == "sandtable" || (k == "map" && len(in_.map_path) > 0) do continue
 		if k == "pixel" && in_.pixel != nil do continue
 		for m in known do if m == k do continue outer
@@ -457,27 +283,25 @@ compact :: proc(v: json.Value) -> string {
 	return string(data)
 }
 
-// A place to stand for a mission without a spawn: the free 1 m cell nearest
-// the middle of the region (not inside a building or a car).
+// A place to stand for a mission without a spawn: the centre of the ground
+// cell nearest the middle of the map where a body fits (not inside a
+// building or a car), in map metres. Without a map, the region's middle.
 @(private)
-free_spot :: proc(buildings, cover: []Rect, size: [2]f32) -> [2]f32 {
-	blocked :: proc(p: [2]f32, rs: []Rect) -> bool {
-		for r in rs {
-			if p.x >= r.x - 1 && p.x <= r.x + r.w + 1 && p.y >= r.y - 1 && p.y <= r.y + r.h + 1 do return true
-		}
-		return false
-	}
-	mid := [2]f32{math.floor(size.x / 2) + 0.5, math.floor(size.y / 2) + 0.5}
-	reach := int(max(size.x, size.y))
-	for ring in 0 ..= reach {
+free_spot :: proc(m: ^gamemap.Map, size: [2]f32) -> [2]f32 {
+	if m == nil || len(m.layers) == 0 do return {math.floor(size.x / 2) + 0.5, math.floor(size.y / 2) + 0.5}
+	body := gamemap.Agent{radius = 0.4} // commandos' MAP_BODY_RADIUS
+	mx, my := m.w / 2, m.h / 2
+	for ring in 0 ..= max(m.w, m.h) {
 		for dy in -ring ..= ring {
 			for dx in -ring ..= ring {
 				if max(abs(dx), abs(dy)) != ring do continue
-				p := mid + {f32(dx), f32(dy)}
-				if p.x < 0 || p.y < 0 || p.x > size.x || p.y > size.y do continue
-				if !blocked(p, buildings) && !blocked(p, cover) do return p
+				x, y := mx + dx, my + dy
+				if x < 0 || y < 0 || x >= m.w || y >= m.h do continue
+				if !gamemap.standable(m, {0, i32(x), i32(y)}, body) do continue
+				c := gamemap.cell_centre(m, x, y)
+				return {mm(c.x), mm(c.y)}
 			}
 		}
 	}
-	return mid
+	return {mm(f32(mx) * m.cell), mm(f32(my) * m.cell)}
 }

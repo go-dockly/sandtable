@@ -12,7 +12,7 @@ The capture is the terrain and is never edited; the GLBs are the editable object
 2. **Place objects.** `A`, then click along the street: each click stamps a car that stands on the ground and tilts to the slope. Click a car to select it, `W` to move it, `,` `.` to turn it, `Delete` to remove it, `ctrl+Z` to undo.
 3. **Save.** `ctrl+S` writes `levels/krakow/level.json`. Reopen it tomorrow with `odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json`.
 4. **Write the gameplay** (spawn, guards, objective) in `levels/krakow/mission.base.json`, by hand; the Level panel shows the cursor in game coordinates (map metres once the level has a map).
-5. **Export.** `ctrl+E` writes the level's `build/`: `mission.json`, your gameplay plus the capture's buildings and the cars as collision and cover; `map.json` and `map.bin`, the gameplay map (see *Gameplay map*), which the mission names in `"map"`; and `terrain.*`, the terrain export.
+5. **Export.** `ctrl+E` writes the level's `build/`: `map.json` and `map.bin`, the gameplay map (see *Gameplay map*), which holds everything solid (the capture's buildings, walls and trees, and the cars) at its real height; `mission.json`, your gameplay plus the cars as props, naming the map in `"map"`; and `terrain.*`, the terrain export. The game plays every mission on its map, so a level without a capture (no terrain, no map) does not export.
 6. **Play it.** `cd ../commandos && odin run . -- ../sandtable/levels/krakow/build/mission.json`.
 
 ## Levels
@@ -220,18 +220,18 @@ Safe by default:
 
 ## Commandos export
 
-`ctrl+E` (`cmd+E`) writes a mission that [commandos](https://github.com/algo-boyz/commandos) loads as it is (`mission/mission.odin`), into the level's build folder by default: `levels/krakow/build/mission.json`.
+`ctrl+E` (`cmd+E`) writes a mission that [commandos](https://github.com/go-dockly/commandos) loads as it is (`mission/mission.odin`), into the level's build folder by default: `levels/krakow/build/mission.json`, with the gameplay map beside it. commandos plays every mission on its map and refuses one without; there is no 2D fallback.
 
-The game plays in 2D, top-down, one unit a metre (a guard is 0.8 across). The export maps one metre of the capture to one game unit: game x, y = world x, z minus the region's corner, divided by the world scale. The axes are the same, so nothing is mirrored. The region (corner and size) is kept in the level's `game` section, so adding a car later doesn't move every coordinate a designer has typed. It defaults to the whole terrain; edit `origin` and `size` in the level to cut out a smaller map. The Level panel shows the cursor in game units, for typing spawns and patrols.
+Positions are map metres: the region turned by the map's yaw (see *Gameplay map*). The region (corner and size) is kept in the level's `game` section, so adding a car later doesn't move every coordinate a designer has typed. It defaults to the whole terrain; edit `origin` and `size` in the level to cut out a smaller map. The Level panel shows the cursor in map metres, for typing spawns and patrols.
 
 | Mission field | From |
 |---------------|------|
-| `buildings` | the base mission's, then the capture's structures (terrain cells 2 m and more above the ground) on the game's 1 m grid, merged into rectangles. `height` (metres) is extra |
-| `cover` | the base mission's, then each object's footprint as `crate` rectangles. The game's solids are axis-aligned, so a turned car is traced on a 25 cm grid; crates block movement and sight |
-| `props` | every object, for drawing its GLB in the game later: asset, x, y, elevation (m), yaw, scale, tilt, size. The game ignores it for now |
-| `coordinateSpace` | the region |
-| `playerSpawn`, `extraction`, `objective`, `walls`, `guards`, anything else | the designer's `levels/krakow/mission.base.json`, untouched. Without one: no guards, and a spawn on open ground near the middle |
-| `sandtable` | the level it came from, the region's corner, world scale, ground height: how to map back |
+| `map` | the gameplay map, written first: buildings, walls, trees, low walls and the cars (as props), with their heights. Everything solid is here |
+| `props` | every object, for drawing its GLB in the game later: asset, x, y, elevation (m), yaw, scale, tilt, size. Their solids are already in the map |
+| `playerSpawn`, `extraction`, `objective`, `guards`, anything else | the designer's `levels/krakow/mission.base.json`, untouched. Without one: no guards, and a spawn on open ground of the map near its middle |
+| `sandtable` | the level it came from, the map's corner and yaw, world scale, ground height: how to map back |
+
+The game no longer reads `coordinateSpace`, `buildings`, `walls` or `cover`. If the base mission has them they are not written, and the export says so: make them map edits (`Volume`, `Building`) instead.
 
 Gameplay is never written by sandtable: keep it in the base file and re-export. The generated mission says so in its `sandtable.note`.
 
@@ -242,7 +242,7 @@ cd ../commandos
 odin run . -- ../sandtable/levels/krakow/build/mission.json
 ```
 
-Limits: trees are structures too, so their canopies become blocks, and a region much over 200 × 200 m makes the game's grid A* slow.
+Limits: a region much over 200 × 200 m makes the game's A* slow; the export warns.
 
 ## Gameplay map
 
@@ -288,7 +288,7 @@ Edits live in the level's `map` section, one per line, applied in order. For now
 
 Coordinates are map metres: x right, y down in the top view, h up from the terrain's lowest ground. The 4th `Tab` view draws the map (floors by layer and surface, solids as boxes) and a guard standing at the cursor, facing away from the camera, with his 24 m, 90° vision cone from `gamemap.visible`: what the game's guards will see. The Terrain & map panel says what was built and how many edits failed.
 
-Once the level has a map, the export writes the whole mission in map metres (spawn and guards as you type them, the captured buildings, cover and props in the map's turned frame, `"yaw"` in its `sandtable` block), the panel's cursor is in map metres, and the mission names the map in `"map"`: commandos then plays on it (movement, floors, ladders, sight by stance). A guard on a roof gets `"height"` in its definition: the floor its patrol is on.
+The export writes the whole mission in map metres (spawn and guards as you type them, props in the map's turned frame, `"yaw"` in its `sandtable` block), the panel's cursor is in map metres, and the mission names the map in `"map"`: commandos plays on it (movement, floors, ladders, sight by stance), and draws it at its real heights. A guard on a roof gets `"height"` in its definition: the floor its patrol is on.
 
 Limits: trees are told apart by their shape and the ground under them, not by colour yet; roads and grass are not told apart; a two-sided roof is stamped flat; a row of trees is one tree with one trunk. Footprints come out up to a metre larger than the capture's edges (cells half covered count), so put a ladder's foot against the map's wall, as the map view shows it. A wall right at the terrain's 2 m structure height splits between the two passes: it still blocks, but may be classed oddly.
 
@@ -363,7 +363,7 @@ The parts that can be tested without a window are packages without raylib; the r
 | `mapgen/` | the automatic gameplay map from the terrain proxy: alignment, structures to buildings, trees and walls, props, ground; feature ids and retargeting edits | `odin test mapgen -collection:cmd=../commandos` |
 | `../commandos/gamemap/` | the gameplay map itself, shared with the game: format, layered A*, sight, edits | `cd ../commandos && odin test gamemap` |
 | `tools/mapgen_check/` | the gameplay map from a terrain export alone: diagnostics, map files, a picture | `odin run tools/mapgen_check -collection:cmd=../commandos -collection:st=. -- levels/x/build/terrain.terrain.json [levels/x/level.json]` |
-| `tools/commandos_check/` | an export through commandos' own loader, collision and A*; and the gameplay map end to end: mapgen, edits, the map files, a mission in map metres, played by commandos | `odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.` |
+| `tools/commandos_check/` | a town, its map and mission exported as ctrl+E does, through commandos' own loader, collision and A*; and the gameplay map end to end: mapgen, edits, the map files, a mission in map metres, played by commandos | `odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.` |
 
 | App file (`app/`) | Does | From |
 |----------|------|------|
@@ -387,10 +387,10 @@ The parts that can be tested without a window are packages without raylib; the r
 odin test terrain     # 10: a synthetic street with a slope, a building with no ground under it, a tree, a car, haze, sky blobs, at Krakow's scale too; export and load_export round trip
 odin test editor      # 16: rays through both cameras, picking, cursor on street and roof, modes, ids, undo / redo, settling
 odin test artgrid     # 5: snapped render + shifted picture land every point where the true view does, the picture covers the window, the grid stays on the world, zoom resizes in buckets
-odin test scene -collection:cmd=../commandos    # 20: level round trip, repairs, paths, the map section, the pixel section and its interpolation, the level list, the export's buildings, footprints and merge
+odin test scene -collection:cmd=../commandos    # 17: level round trip, repairs, paths, the map section, the pixel section and its interpolation, the level list, the export's merge, its map and dropped 2D keys, a spawn on the map's open ground
 odin test mapgen -collection:cmd=../commandos   # 9: a turned synthetic town at Krakow's scale: alignment, buildings, a courtyard, a tree, walls high and low, edits, ids, at 1 and 0.5 m
 (cd ../commandos && odin test gamemap)         # 14: movement, ledges, ladders and roofs, links and abilities, sight by stance, cones, edits, files, speed
-odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   # 27 checks in the game's own code
+odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   # 29 checks in the game's own code
 ```
 
 [CI](.github/workflows/tests.yml) runs them all on every pull request and on `main`, with the latest Odin release and commandos' `main` (go-dockly/commandos, where gamemap lives). The app (`app/`) also needs ospz, ozstd and raylib, and isn't built there.
@@ -410,8 +410,6 @@ odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   #
 Known limits:
 - **One height per spot.** The terrain proxy has one height per x/z, so bridges, overhangs and interiors are missing, and flat roofs wider than 40 m count as ground.
 - **Ground on slopes.** On a 10% slope the ground reads about 5 cm low.
-- **Trees in the export.** Tree canopies become buildings in the export, which can block tree-lined streets.
 - **Map size.** A game region much over 200 × 200 m makes the game's pathfinding slow.
-- **Building heights.** The game draws every building 4 m tall. The export writes the real height, but the game doesn't use it yet.
 
 The plan sandtable was built from: [docs/plan.md](docs/plan.md).

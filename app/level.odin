@@ -369,8 +369,8 @@ level_cursor_game :: proc(lv: ^Level_State, p: ^Placement, wt: World_Terrain) ->
 	return scene.to_game(g, p.world_scale, p.cursor.xz)
 }
 
-// Navigation scans the grid (commandos nav/navigation.odin): past this many
-// cells a guard's replanning gets slow. A hint, not a limit.
+// The game routes with gamemap's A* over the map's cells: past this many
+// square metres a guard's replanning gets slow. A hint, not a limit.
 NAV_CELLS_HINT :: 200 * 200
 
 // ctrl+E: writes the mission, and the gameplay map next to it. The level
@@ -417,25 +417,24 @@ level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: Wo
 		append(&objects, e)
 	}
 
-	// the gameplay map first, so the mission can point at it
-	map_rel := ""
-	map_note := ""
-	if world_map_build(wm, lv, p, wt, shader) {
-		rel, merr := world_map_export(wm, lv, mission_path)
-		if merr != .None {
-			map_note = fmt.tprintf("map not written: %v", merr)
-		} else {
-			map_rel = rel
-			map_note = fmt.tprintf("map %s: %d buildings, %d trees%s", rel, wm.stats.buildings, wm.stats.trees,
-				fmt.tprintf(", %d edit problems", wm.problems) if wm.problems > 0 else "")
-		}
+	// the gameplay map first, so the mission can point at it: the game plays
+	// every mission on one, so without a map there is no mission
+	if !world_map_build(wm, lv, p, wt, shader) {
+		level_say(lv, true, "export: no gameplay map (it is built from the capture's terrain): nothing written")
+		return
 	}
+	map_rel, merr := world_map_export(wm, lv, mission_path)
+	if merr != .None {
+		level_say(lv, true, "export: map not written (%v): nothing written", merr)
+		return
+	}
+	map_note := fmt.tprintf("map %s: %d buildings, %d trees%s", map_rel, wm.stats.buildings, wm.stats.trees,
+		fmt.tprintf(", %d edit problems", wm.problems) if wm.problems > 0 else "")
 
 	text, stats := scene.export_mission(scene.Export_Input{
 		game         = g,
 		world_scale  = p.world_scale,
 		ground       = wt.t.lo if wt.ok else 0,
-		ter          = wt.t if wt.ok else {},
 		objects      = objects[:],
 		base         = base,
 		id           = lv.id,
@@ -443,7 +442,8 @@ level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: Wo
 		source_level = scene.relative(mission_path, lv.path, context.temp_allocator),
 		terrain_path = scene.relative(mission_path, cloud_path, context.temp_allocator),
 		map_path     = map_rel,
-		map_frame    = wm.m.frame if map_rel != "" else nil,
+		map_frame    = wm.m.frame,
+		game_map     = &wm.m,
 		pixel        = lv.pixel,
 	}, context.temp_allocator)
 	if err := write_level(mission_path, text); err != nil {
@@ -458,7 +458,11 @@ level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: Wo
 	if stats.outside > 0 do append(&notes, fmt.tprintf("%d object%s outside the region", stats.outside, "" if stats.outside == 1 else "s"))
 	if stats.grid_w * stats.grid_h > NAV_CELLS_HINT do append(&notes, fmt.tprintf("%dx%d m: large for the game's navigation, shrink \"size\" in the level", stats.grid_w, stats.grid_h))
 	if new_section do append(&notes, "region set: ctrl+S keeps it")
-	if len(map_note) > 0 do append(&notes, map_note)
+	append(&notes, map_note)
+	if len(stats.dropped) > 0 {
+		append(&notes, fmt.tprintf("%s: %s ignored, the game plays on the map: make them map edits",
+			g.base, strings.join(stats.dropped, ", ", context.temp_allocator)))
+	}
 	// the terrain beside them, for tools/mapgen_check (not in git)
 	if wt.ok {
 		prefix := scene.resolve(lv.path, scene.build_file("terrain"), context.temp_allocator)
@@ -469,7 +473,7 @@ level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: Wo
 			for n in names do delete(n)
 		}
 	}
-	level_say(lv, false, "exported %s: %d props, %d cover, %d buildings, %dx%d m%s%s",
-		mission_path, stats.props, stats.cover, stats.buildings, stats.grid_w, stats.grid_h,
+	level_say(lv, false, "exported %s: %d props, %dx%d m%s%s",
+		mission_path, stats.props, stats.grid_w, stats.grid_h,
 		" | " if len(notes) > 0 else "", strings.join(notes[:], " | ", context.temp_allocator))
 }
