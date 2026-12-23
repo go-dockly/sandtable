@@ -121,15 +121,17 @@ model_draw :: proc(d: ^Draw, a: ^Model_Asset, t: Transform, world_scale: f32, vi
 	}
 }
 
-// A few thousand albedo samples: each material's base colour times its texture.
+// A few thousand albedo samples: each material's base colour times its texture,
+// or its corners' colours.
 MODEL_COLOUR_SAMPLES :: 4096
 
 model_colors :: proc(m: glb.Model) -> [][4]u8 {
 	out := make([dynamic][4]u8, 0, MODEL_COLOUR_SAMPLES)
 	per := MODEL_COLOUR_SAMPLES / len(m.materials)
-	for mat in m.materials {
+	for mat, i in m.materials {
 		tint := linalg.clamp(mat.colour, 0, 1)
 		if mat.image < 0 {
+			if painted(&out, m, i, tint, per) do continue
 			for _ in 0 ..< per / 16 do append(&out, [4]u8{u8(tint.r * 255), u8(tint.g * 255), u8(tint.b * 255), 255})
 			continue
 		}
@@ -142,6 +144,29 @@ model_colors :: proc(m: glb.Model) -> [][4]u8 {
 		}
 	}
 	return out[:]
+}
+
+// The same of a material whose colours are its corners' (the trains'); false
+// if they are all white, which is a material of one colour.
+painted :: proc(out: ^[dynamic][4]u8, m: glb.Model, material: int, tint: [4]f32, per: int) -> bool {
+	corners, coloured := 0, false
+	for p in m.parts do if p.material == material {
+		corners += len(p.vertices)
+		for v in p.vertices do if v.colour.rgb != 255 {
+			coloured = true
+			break
+		}
+	}
+	if !coloured do return false
+	step, next := max(1, corners / per), 0
+	for p in m.parts do if p.material == material {
+		for ; next < len(p.vertices); next += step {
+			c := p.vertices[next].colour
+			append(out, [4]u8{u8(f32(c.r) * tint.r), u8(f32(c.g) * tint.g), u8(f32(c.b) * tint.b), 255})
+		}
+		next -= len(p.vertices)
+	}
+	return true
 }
 
 // Cloud colours plus the model's, the model taking about `share` of the samples
