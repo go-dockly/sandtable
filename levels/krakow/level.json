@@ -20,6 +20,6 @@
     { "id": "volkswagen_82", "path": "../../models/car/volkswagen_82.glb" }
   ],
   "objects": [
-    { "id": 1, "asset": "volkswagen_82", "position": [-0.001953125, 0.010156622, -0.03540039], "rotation": [0, 0, 0], "scale": [1, 1, 1], "up": [0.115791775, 0.9921227, 0.04779909], "snap": "ground", "offset": 0, "align": true, "ground": 0.010156622 }
+    { "id": 1, "asset": "volkswagen_82", "position": [-0.001953125, 0.010037961, -0.03540039], "rotation": [0, 0, 0], "scale": [1, 1, 1], "up": [0.122655496, 0.9916048, 0.040934835], "snap": "ground", "offset": 0, "align": true, "ground": 0.010037961 }
   ]
 }
