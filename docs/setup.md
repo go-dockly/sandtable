@@ -1,6 +1,6 @@
 # Setup
 
-Set up Odin (at its pinned commit), wgpu-native and GLFW as [owgpu's README](https://github.com/go-dockly/owgpu#toolchain) says; osplat and commandos use the same. sandtable needs one thing more, Odin's `cgltf`, which reads the GLBs and does not come built:
+Set up Odin (at its pinned commit), wgpu-native and GLFW as [owgpu's README](https://github.com/go-dockly/owgpu#toolchain) says; osplat and commandos use the same. That includes Odin's `cgltf`, which reads the GLBs and does not come built:
 
 ```
 sh "$(odin root)/vendor/cgltf/src/build_cgltf.sh"
@@ -12,7 +12,7 @@ Side by side:
 
 ```
 dev/
-  owgpu/        the device, window & drawing
+  owgpu/        the device, window, drawing & loading GLBs
   osplat/       loading, sorting & drawing splats
   commandos/    the game: its gamemap package is built into sandtable
   ospz/         .spz loading, used by osplat   (algo-boyz/ospz)

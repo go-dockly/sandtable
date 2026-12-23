@@ -7,7 +7,7 @@ The way of working is osplat's ([its docs/development.md](https://github.com/go-
 ```
 C="-collection:cmd=../commandos"
 odin build app -out:sandtable -o:speed $C
-odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,glb,gamemap $C
+odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,gamemap $C
 ./sandtable --check                  # the shaders, on this GPU
 testdata/run.sh ./sandtable          # the whole way on a made-up capture (needs numpy, Pillow)
 ```
@@ -18,7 +18,6 @@ testdata/run.sh ./sandtable          # the whole way on a made-up capture (needs
 odin test terrain     # 10: a synthetic street with a slope, a building with no ground under it, a tree, a car, haze, sky blobs, at Krakow's scale too; export and load_export round trip
 odin test editor      # 16: rays through both cameras, picking, cursor on street and roof, modes, ids, undo / redo, settling
 odin test pixelart    # 7: the look's rules on small scenes: the vote, coverage, outlines, haze, palettes; even art pixels
-odin test glb         # 4: nodes, materials, images, normals; damaged files
 odin test artgrid     # 5: snapped render + shifted picture land every point where the true view does, the picture covers the window, the grid stays on the world, zoom resizes in buckets
 odin test scene -collection:cmd=../commandos    # 17: level round trip, repairs, paths, the map section, the pixel section and its interpolation, the level list, the export's merge, its map and dropped 2D keys, a spawn on the map's open ground
 odin test mapgen -collection:cmd=../commandos   # 9: a turned synthetic town at Krakow's scale: alignment, buildings, a courtyard, a tree, walls high and low, edits, ids, at 1 and 0.5 m
@@ -39,7 +38,7 @@ odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   #
 
 The projection, the sort and the splats' own maths are osplat's, checked by `osplat --check`.
 
-`testdata/run.sh` opens a made-up town (osplat's `testdata/synth`) with a made-up car (`car_glb.py`), draws every view with `--shot`, saves, opens again, exports, runs the speed test and has commandos play the export. To see a view of your own the same way: `./sandtable LEVEL --shot out.png --press TAB,TAB,TAB`.
+`testdata/run.sh` opens a made-up town (osplat's `tools/synth`) with a made-up car (owgpu's `testdata/car_glb.py`), draws every view with `--shot`, saves, opens again, exports, runs the speed test and has commandos play the export. To see a view of your own the same way: `./sandtable LEVEL --shot out.png --press TAB,TAB,TAB`.
 
 ## CI
 
@@ -56,9 +55,8 @@ As in osplat, each folder is one Odin package. What can be tested without a wind
 | `scene/` | the level file (read, write, repair, asset references, relative paths, the map section and its edits, the pixel section) and the Commandos export | `odin test scene -collection:cmd=../commandos` |
 | `artgrid/` | the game camera's art grid: a fixed density, the zoom as a fractional scale, the camera snapped to the grid and the remainder shifted on screen, target sizes in buckets | `odin test artgrid` |
 | `pixelart/` | the look: the pixel-art pass and the fractional upscale as shaders, both again on the CPU to hold them against (`reference.odin`), and the palettes | `odin test pixelart` |
-| `glb/` | GLB / glTF files as triangles, base colours and images | `odin test glb` |
 | `mapgen/` | the automatic gameplay map from the terrain proxy: alignment, structures to buildings, trees and walls, props, ground; feature ids and retargeting edits | `odin test mapgen -collection:cmd=../commandos` |
-| `../owgpu/` | `gpu/` (the device), `window/` (window, input, frames), `draw/` (meshes, shapes, lines, panels, text) | its own |
+| `../owgpu/` | `gpu/` (the device), `window/` (window, input, frames), `draw/` (meshes, shapes, lines, panels, text), `glb/` (GLB / glTF files as triangles, base colours and images) | its own |
 | `../osplat/` | `render/` (splats: project, sort, draw), `cpu/` (cameras, loading `.ply`), `spz/`, `check/` | [its own](https://github.com/go-dockly/osplat/blob/main/docs/development.md) |
 | `../commandos/gamemap/` | the gameplay map itself, shared with the game: format, layered A*, sight, edits | `cd ../commandos && odin test gamemap` |
 | `tools/mapgen_check/` | the gameplay map from a terrain export alone: diagnostics, map files, a picture | `odin run tools/mapgen_check -collection:cmd=../commandos -collection:st=. -- levels/x/build/terrain.terrain.json [levels/x/level.json]` |

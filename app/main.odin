@@ -32,12 +32,12 @@ import "../../osplat/check"
 import "../../osplat/cpu"
 import "../../owgpu/gpu"
 import "../../owgpu/draw"
+import "../../owgpu/glb"
 import "../../osplat/render"
 import "../../owgpu/window"
 
 import "../artgrid"
 import "../editor"
-import "../glb"
 import "../pixelart"
 import "../scene"
 

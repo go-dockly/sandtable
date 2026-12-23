@@ -15,7 +15,7 @@ package main
 //   - opaque output (alpha 1) into the premultiplied target, so the post pass
 //     counts the model as solid coverage and draws its ink outline
 //
-// glb/ reads the files, owgpu's draw/solid.odin draws.
+// owgpu's glb/ reads the files, its draw/solid.odin draws.
 
 import "core:fmt"
 import "core:math"
@@ -23,8 +23,7 @@ import "core:math/linalg"
 import "core:strings"
 
 import "../../owgpu/draw"
-
-import "../glb"
+import "../../owgpu/glb"
 
 Model_Asset :: struct {
 	path:      string,

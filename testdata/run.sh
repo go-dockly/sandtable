@@ -7,7 +7,7 @@
 #   testdata/run.sh [./sandtable] [WORKDIR]
 #
 # Needs owgpu, osplat and commandos checked out beside sandtable, odin on PATH (for
-# osplat's testdata/synth and for commandos), python3 with numpy and Pillow,
+# osplat's tools/synth and for commandos), python3 with numpy and Pillow,
 # and a GPU or lavapipe with a display (Xvfb). The limits are well inside what
 # the fixtures give and well outside what a break gives: each one was seen to
 # fail with the code it guards broken on purpose.
@@ -62,8 +62,8 @@ looks() {
 cd "$work" || exit 1
 rm -rf levels ./*.png bench.json
 ok "the GPU's passes against their references (--check)" "$bin" --check
-ok "a capture of 60,000 splats" odin run "$beside/osplat/testdata/synth" -out:"$work/synth" -- town.ply 60000
-ok "a car" python3 "$here/car_glb.py" car.glb
+ok "a capture of 60,000 splats" odin run "$beside/osplat/tools/synth" -out:"$work/synth" -- town.ply 60000
+ok "a car" python3 "$beside/owgpu/testdata/car_glb.py" car.glb
 
 # F1 hides the panels, Escape lets go of the car
 open=("$bin" town.ply --model car.glb --pos 0,0,8 --yaw 30)
