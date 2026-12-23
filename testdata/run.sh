@@ -100,6 +100,10 @@ for f in level.json build/map.json build/map.bin build/mission.json build/terrai
 done
 ok "opened again" "$bin" levels/town/level.json --press "F1,ESCAPE" --shot again.png
 looks "and the same, over the message line" "share(np.abs(a - b)[:650].max(2) > 0.02) < 0.001" again.png game.png
+# freed memory overwritten, as macOS does: the level must not keep any of it
+cp levels/town/level.json once.json
+ok "exported and saved a second time" env MALLOC_PERTURB_=85 "$bin" levels/town/level.json --press "ctrl+E,ctrl+S" --shot twice.png
+ok "and the level is unchanged" cmp levels/town/level.json once.json
 ok "the speed test" "$bin" levels/town/level.json --bench 5
 ok "its five phases, half the splats in one" python3 -c "
 import json

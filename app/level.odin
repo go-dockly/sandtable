@@ -59,17 +59,19 @@ level_destroy :: proc(lv: ^Level_State) {
 	lv^ = {}
 }
 
-// Replaces the game section (a copy is kept).
+// Replaces the game section (a copy is kept). Copied before the old one is
+// freed: g may be the old one, as on an export.
 level_set_game :: proc(lv: ^Level_State, g: Maybe(scene.Game)) {
-	if old, ok := lv.game.?; ok {
-		delete(old.mission)
-		delete(old.base)
-	}
+	old := lv.game
 	lv.game = nil
 	if n, ok := g.?; ok {
 		n.mission = strings.clone(n.mission)
 		n.base = strings.clone(n.base)
 		lv.game = n
+	}
+	if o, ok := old.?; ok {
+		delete(o.mission)
+		delete(o.base)
 	}
 }
 
@@ -450,6 +452,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	}
 	new_section := lv.game == nil
 	level_set_game(lv, g)
+	g = lv.game.? // the strings g had are freed
 
 	notes := make([dynamic]string, context.temp_allocator)
 	if !has_base do append(&notes, fmt.tprintf("no %s: no guards or objective yet", g.base))

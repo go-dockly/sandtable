@@ -56,9 +56,10 @@ level_map_section :: proc(lv: ^Level_State) -> scene.Map_Section {
 
 // Replaces the map section (a copy is kept).
 level_set_map :: proc(lv: ^Level_State, s: Maybe(scene.Map_Section)) {
-	if old, ok := &lv.map_section.?; ok do scene.destroy_map_section(old)
+	old := lv.map_section
 	lv.map_section = nil
-	if n, ok := s.?; ok do lv.map_section = scene.clone_map_section(n)
+	if n, ok := s.?; ok do lv.map_section = scene.clone_map_section(n) // before the free: s may be the old one
+	if o, ok := &old.?; ok do scene.destroy_map_section(o)
 }
 
 // Builds the automatic map from the terrain and the objects and applies the
