@@ -28,7 +28,7 @@ camera_projection :: proc(c: Camera, aspect, near, far: f32) -> Mat4 {
 // ---------------------------------------------------------------------------
 // Game camera: isometric and orthographic, the Commandos view.
 //
-// Starts at the azimuth/elevation of algo-boyz/commandos camera/isometric.odin.
+// Starts at the azimuth/elevation of commandos' camera/isometric.odin.
 // The 38 degree tilt is fixed; the view turns around the vertical axis (left-drag,
 // sideways swipe, arrow keys for 90 degree steps). Pan: shift+left, right or
 // middle drag. R snaps back to 45 degrees.

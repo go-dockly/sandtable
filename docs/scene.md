@@ -1,8 +1,8 @@
 # Saving and reopening levels
 
 **What it does:**
-- **`ctrl+S`** (`cmd+S` on a Mac) saves the level to `levels/<capture>.json`, or to the file given with `--level`.
-- **Reopen it** with `./sandtable levels/krakow.json`. That brings back:
+- **`ctrl+S`** (`cmd+S` on a Mac) saves the level to `levels/<capture>/level.json`, or to the file given with `--level`.
+- **Reopen it** with `./sandtable levels/krakow/level.json`. That brings back:
   - the capture
   - the models
   - every object, with its id
@@ -15,9 +15,9 @@
 - **Stable ids.** `nextId` is saved, so ids are never reused, even across sessions.
 
 **Safety:**
-- If a level exists but you didn't open it (say yesterday's `levels/krakow.json` when you start from `krakow.spz`), the app tells you at startup. `ctrl+S` only overwrites it on a second press.
+- If a level exists but you didn't open it (say yesterday's `levels/krakow/level.json` when you start from `krakow.spz`), the app tells you at startup. `ctrl+S` only overwrites it on a second press.
 - `ctrl+R` with unsaved changes asks for a second press too. The HUD shows saved or unsaved.
-- Closing the window with unsaved changes writes `levels/krakow.autosave.json` next to the level. It never overwrites the level, and git ignores it.
+- Closing the window with unsaved changes writes `levels/krakow/level.autosave.json` next to the level. It never overwrites the level, and git ignores it.
 - Saving writes a temporary file and then renames it, so a crash can't leave a half-written level.
 - If a model fails to load, its objects stay in the level and are saved as they were, just not drawn. Dropping that `.glb` later brings them back.
 - A file that isn't a level, has broken JSON or comes from a newer version stops the app at startup, so nothing gets saved over it.
@@ -32,7 +32,7 @@
 - `odin test editor` (13) and `odin test terrain` (9) still pass. `odin check .` is clean with `-vet -strict-style`.
 - **Not run in a window.** As with Block 2, there was no display or GLB here. Worth trying:
   1. Place a few cars, press `ctrl+S`, and close the window.
-  2. Run `./sandtable levels/krakow.json`. The cars and camera should be back.
+  2. Run `./sandtable levels/krakow/level.json`. The cars and camera should be back.
   3. Move one car and check that the HUD says "unsaved changes".
 
 **Things to know:**

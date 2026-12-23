@@ -2,9 +2,9 @@
 
 [![ci](https://github.com/go-dockly/sandtable/actions/workflows/ci.yml/badge.svg)](https://github.com/go-dockly/sandtable/actions/workflows/ci.yml)
 
-A level editor for [Commandos](https://github.com/algo-boyz/commandos)-style missions, built on real places. It takes a 3D Gaussian Splatting capture (`.spz` / `.ply`, loaded as [osplat](https://github.com/go-dockly/osplat) does) as the world and lets you place ordinary GLB models on it: cars, crates, props. You see everything through the game's own look, the pixel-art pipeline from [pixlsplat](https://github.com/algo-boyz/pixlsplat): a low-resolution supersampled target, palette quantisation, ink outline and a fixed isometric camera. Levels save as small JSON files and export to missions the game plays.
+A level editor for [Commandos](https://github.com/go-dockly/commandos)-style missions, built on real places. It takes a 3D Gaussian Splatting capture (`.spz` / `.ply`, loaded as [osplat](https://github.com/go-dockly/osplat) does) as the world and lets you place ordinary GLB models on it: cars, crates, props. You see everything through the game's own look, the pixel-art pipeline from [pixlsplat](https://github.com/algo-boyz/pixlsplat): a low-resolution supersampled target, palette quantisation, ink outline and a fixed isometric camera. Levels save as small JSON files and export to missions the game plays.
 
-The capture is the terrain and is never edited; the GLBs are the editable objects. sandtable composes levels; it does not model, sculpt or animate.
+The capture is the terrain and is never edited; the GLBs are the editable objects. sandtable composes levels; it does not model, sculpt or animate (characters move in [sandbox](https://github.com/go-dockly/sandbox)).
 
 On WebGPU, in Odin on `vendor:wgpu`: the device, the window and the drawing are [owgpu](https://github.com/go-dockly/owgpu)'s, the splats [osplat](https://github.com/go-dockly/osplat)'s, the map and its rules commandos'; the look, the editor and the levels are sandtable's. It is our internal tool: neither osplat nor commandos needs it.
 
@@ -55,7 +55,7 @@ A new capture saves to `levels/<capture name>/level.json`. The mission and map a
 |------|------|
 | `cloud.spz` / `cloud.ply` | the capture (or drop one on the window) |
 | `level.json` | open a level: its capture, models, objects, world scale and camera |
-| `--level file.json` | the level to save to (`ctrl+S`), opened if it exists. Default: `levels/<capture>.json` |
+| `--level file.json` | the level to save to (`ctrl+S`), opened if it exists. Default: `levels/<capture>/level.json` |
 | `--model file.glb` | a model to place (`.glb` / `.gltf`); more can be dropped on the window |
 | `--world-scale u` | world units per metre of the capture, default 1; Krakow is ~0.005. GLBs are in metres and multiplied by this |
 | `--pos x,y,z` | where the first object's pivot (bottom centre) stands; `y` sets the ground plane |
@@ -139,14 +139,14 @@ Look:
 | `9` `0` | store the zoom-out / zoom-in end: this view and this pixel size |
 | `P` | palette: extracted from the cloud / fixed Commandos colour script |
 | `G` | Commandos colour grade 1 / 0.5 / 0 (Commandos palette only) |
+| `[` `]` | hard mode: drop splats below this opacity |
+| `R` | reframe |
 
 The game camera's look is the level's `pixel` section: two ends of the zoom, each how many metres fill the window vertically (`view`) and with how many art pixels top to bottom (`rows`). The zoom stops at them; in between the art pixel's size on screen runs linearly from one end's to the other's. Rows rather than screen pixels, so a bigger window looks the same, only sharper. Tune it by eye: `8`, zoom out to where it should stop, `-` `=` until the pixels look right, `9`; zoom in, the same, `0`; `8` again to try it, then ctrl+S. Without a section the ends are 1.5x and a quarter of the framed view, at 240 and 120 rows. The mission export copies it for the game's camera.
 
 ```json
   "pixel": { "out": { "view": 120, "rows": 240 }, "in": { "view": 20, "rows": 120 } },
 ```
-| `[` `]` | hard mode: drop splats below this opacity |
-| `R` | reframe |
 
 Game camera: the 38° Commandos tilt stays fixed. Left-drag or a sideways two-finger swipe turns it, `←` `→` by 90°; shift + left-drag (or right / middle drag) pans; scroll zooms; `R` returns to 45°. Free camera: left-drag orbits, scroll zooms.
 
@@ -165,9 +165,9 @@ Two windows of collapsible sections, in JetBrains Mono, drawn with microui; drag
 
 Buttons press the same shortcuts as the keys, so either way runs the same code. Messages (saved, exported, what went wrong) show for a few seconds at the bottom left.
 
-## Levels
+## The level file
 
-A level is a small JSON file next to the project (default `levels/<capture>.json`) that references the capture and the models and lists the objects. It never copies or changes the capture or the GLBs, so it diffs well in git. Paths in it are relative to the level file, with forward slashes. One object per line:
+A level is a small JSON file (`levels/<name>/level.json`) that references the capture and the models and lists the objects. It never copies or changes the capture or the GLBs, so it diffs well in git. Paths in it are relative to the level file, with forward slashes. One object per line:
 
 ```json
 {
@@ -175,14 +175,14 @@ A level is a small JSON file next to the project (default `levels/<capture>.json
   "version": 1,
   "id": "krakow",
   "title": "krakow",
-  "terrain": "../models/terrain/krakow.spz",
+  "terrain": "../../models/terrain/krakow.spz",
   "worldScale": 0.005,
   "terrainCell": 0,
   "maxTilt": 20,
   "nextId": 4,
   "view": { "target": [0.1, 0.02, -0.3], "azimuth": 45, "viewHeight": 0.8 },
   "assets": [
-    { "id": "volkswagen_82", "path": "../models/car/volkswagen_82.glb" }
+    { "id": "volkswagen_82", "path": "../../models/car/volkswagen_82.glb" }
   ],
   "objects": [
     { "id": 1, "asset": "volkswagen_82", "position": [0.1, 0.0123, 0.2], "rotation": [0, 1.5707964, 0], "scale": [1, 1, 1], "up": [0.05, 0.99875, 0], "snap": "ground", "offset": 0, "align": true, "ground": 0.0123 }

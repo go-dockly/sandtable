@@ -32,7 +32,7 @@
 
 **Things to know:**
 - Over a building with ground snap, the object goes to the ground under the roof, inside the building. Press `Z` for surface snap to put it on the roof.
-- Levels aren't saved yet (Block 3). `F` / `shift+F` print what you'd need to rebuild one.
+- `ctrl+S` saves the level ([scene.md](scene.md)); `F` / `shift+F` print the object, or every object, as flags.
 
 ```
 ./sandtable ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align

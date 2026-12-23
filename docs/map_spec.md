@@ -137,14 +137,14 @@ The level stays the source of truth; the map files are built from it, and the mi
 
 | File | Written by | Holds |
 | --- | --- | --- |
-| `levels/krakow.json` | sandtable, saved | capture, models, objects, the map edits, the frame |
-| `krakow.map.json` | sandtable, exported | format and version, frame, cell size, layer names, buildings and trees (ids, footprints, heights), links, interiors, props |
-| `krakow.map.bin` | sandtable, exported | the grids, little-endian: per layer heights, surface, cover, flags; the spans |
-| `krakow.mission.json` | the designer | `"map": "krakow.map.json"`, then spawn, guards, objectives, in map metres |
+| `levels/krakow/level.json` | sandtable, saved | capture, models, objects, the map edits, the frame |
+| `build/map.json` | sandtable, exported | format and version, frame, cell size, layer names, buildings and trees (ids, footprints, heights), links, interiors, props |
+| `build/map.bin` | sandtable, exported | the grids, little-endian: per layer heights, surface, cover, flags; the spans |
+| `mission.base.json` | the designer | spawn, guards, objectives, in map metres; the export merges it into `build/mission.json`, which names the map |
 
 The grids go in a binary file because a 400 × 400 map with three layers is half a million cells; JSON would be large and slow. Everything a person reads or diffs stays JSON. A reader refuses a newer version, as levels do now.
 
-This replaces today's export, which writes 2D rectangles into the mission. That export stays until the first slice below works.
+This replaced the first export, which wrote 2D rectangles into the mission.
 
 ## Shared package: gamemap
 
@@ -189,7 +189,7 @@ The slice:
 - [x] commandos loads the Krakow map: a guard patrols the street, sees over a low wall, and the player climbs a ladder onto a roof (headless, in commandos' tests and through sandtable's export in `tools/commandos_check`, on synthetic captures; not yet on the Krakow capture, nor seen in a window)
 - [ ] Speed test: the splat backdrop plus 10 characters at 60 fps on the hardware you target (`--bench 30` in sandtable is ready: run it there)
 
-The current 2D export stays until the last two boxes are ticked.
+The old 2D export is gone.
 
 ## Risks and open questions
 
