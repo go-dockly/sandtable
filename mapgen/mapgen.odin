@@ -27,7 +27,7 @@ package mapgen
 // The result is an automatic map: features listed, not stamped. Apply the
 // level's edits to it with gamemap.apply_edits, which stamps them.
 //
-// No raylib: odin test mapgen -collection:cmd=../commandos
+// No window: odin test mapgen -collection:cmd=../commandos
 
 import "core:fmt"
 import "core:math"
@@ -896,7 +896,7 @@ round_to :: proc(x, step: f32) -> f32 {
 }
 
 // A placed object's box as a Prop: centre and half size in world x, z, yaw
-// as raylib's MatrixRotateY (local (u, v) lands at (cs u + sn v, -sn u + cs v)),
+// as a turn about +Y does (local (u, v) lands at (cs u + sn v, -sn u + cs v)),
 // standing from bottom to top (world y).
 prop_from_box :: proc(id: string, centre, half: [2]f32, yaw, bottom, top: f32) -> Prop {
 	cs, sn := math.cos(yaw), math.sin(yaw)

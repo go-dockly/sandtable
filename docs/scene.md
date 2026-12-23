@@ -2,7 +2,7 @@
 
 **What it does:**
 - **`ctrl+S`** (`cmd+S` on a Mac) saves the level to `levels/<capture>.json`, or to the file given with `--level`.
-- **Reopen it** with `odin run . -o:speed -- levels/krakow.json`. That brings back:
+- **Reopen it** with `./sandtable levels/krakow.json`. That brings back:
   - the capture
   - the models
   - every object, with its id
@@ -32,7 +32,7 @@
 - `odin test editor` (13) and `odin test terrain` (9) still pass. `odin check .` is clean with `-vet -strict-style`.
 - **Not run in a window.** As with Block 2, there was no display or GLB here. Worth trying:
   1. Place a few cars, press `ctrl+S`, and close the window.
-  2. Run `odin run . -o:speed -- levels/krakow.json`. The cars and camera should be back.
+  2. Run `./sandtable levels/krakow.json`. The cars and camera should be back.
   3. Move one car and check that the HUD says "unsaved changes".
 
 **Things to know:**

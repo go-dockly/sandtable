@@ -8,7 +8,7 @@ package main
 // with alignment on, the slope. Block 2 makes it a level: any number of
 // instances of any number of loaded GLBs, placed and picked with the mouse.
 // The state machine, the picking maths and the snapping are in editor/ (no
-// raylib, `odin test editor`); this file is the raylib side: input, assets,
+// window, `odin test editor`); this file is the window's side: input, assets,
 // drawing, overlay.
 //
 // Mouse
@@ -48,11 +48,13 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:reflect"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
 
-import rl "vendor:raylib"
+import "../../owgpu/draw"
+import "../../owgpu/window"
 
 import "../editor"
 import "../terrain"
@@ -80,18 +82,26 @@ Placement :: struct {
 // world_scale bridges the two, so objects keep scale 1 at real size and sizes
 // can be shown in metres.
 
-// Command line. The cloud is the first argument that is not a flag.
-//
-//   odin run app -out:sandtable -collection:cmd=../commandos -- ../ospz/models/krakow.spz --model assets/models/car/volkswagen_typ-82.glb
-//                 [--world-scale u] [--pos x,y,z] [--yaw degrees] [--scale s] [--ground y]
-//                 [--snap ground|surface|plane] [--offset y] [--align] [--max-tilt degrees]
-//                 [--cell metres] [--terrain-export prefix] [--level file.json]
-//                 [--bench seconds] [--bench-out stats.json]
-//   odin run app -out:sandtable -collection:cmd=../commandos -- levels/krakow/level.json    (a level: its capture, models and objects)
+// Command line. The cloud is the first argument that is not a flag. A level
+// brings its capture, models and objects.
 //
 // --world-scale is world units per metre (default 1). --pos sets the ground
 // plane to its y (snapping to the terrain ignores that y). --ground alone keeps
 // x/z at the cloud centre.
+usage :: proc() {
+	fmt.eprint(
+		"usage: sandtable <cloud.spz|.ply> [--model file.glb] [--world-scale u] [--pos x,y,z] [--yaw deg] [--scale s] [--ground y]\n" +
+		"                 [--snap ground|surface|plane] [--offset y] [--align] [--max-tilt deg] [--cell m] [--terrain-export prefix]\n" +
+		"                 [--level file.json]\n" +
+		"       sandtable <level.json> [--model file.glb]\n" +
+		"  --bench seconds [--bench-out stats.json]   the speed test, on a level\n" +
+		"  --shot picture.png [--press KEYS]          one frame as a picture, without a window; KEYS first, such as C,TAB,ctrl+E\n" +
+		"  --check                                    the GPU's passes against their CPU references\n" +
+		"  --verbose                                  every line of a check; the device's limits\n" +
+		"  --help\n",
+	)
+}
+
 Options :: struct {
 	cloud:       string,
 	model:       string,
@@ -112,6 +122,11 @@ Options :: struct {
 	level_arg:   bool,   // the level was the positional argument: it must exist
 	bench:       f32,    // seconds of the speed test (bench.odin); 0 none
 	bench_out:   string, // where its stats go
+	shot:        string, // a picture of the window, .png; "" none
+	press:       []Ui_Press, // keys pressed before it, one a frame
+	check:       bool,
+	verbose:     bool,
+	help:        bool,
 }
 
 DEFAULT_MAX_TILT :: f32(20) // degrees; steeper than any street, flatter than a kerb edge
@@ -139,8 +154,18 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 			continue
 		}
 
-		if arg == "--align" { // the one flag without a value
+		switch arg { // the flags without a value
+		case "--align":
 			o.align = true
+			continue
+		case "--check":
+			o.check = true
+			continue
+		case "--verbose":
+			o.verbose = true
+			continue
+		case "--help", "-h":
+			o.help = true
 			continue
 		}
 		name, value := arg, ""
@@ -237,6 +262,20 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 			}
 		case "--bench-out":
 			o.bench_out = value
+		case "--shot":
+			o.shot = value
+		case "--press":
+			keys := strings.split(value, ",", context.temp_allocator)
+			o.press = make([]Ui_Press, len(keys))
+			for which, k in keys {
+				rest := strings.trim_prefix(which, "ctrl+")
+				key, known := reflect.enum_from_name(window.Key, strings.to_upper(rest, context.temp_allocator))
+				if !known {
+					fmt.eprintf("--press %q: no key %q\n", value, which)
+					ok = false
+				}
+				o.press[k] = {key, len(rest) < len(which)}
+			}
 		case "--level":
 			o.level = value
 		case "--pos":
@@ -323,18 +362,18 @@ placement_destroy :: proc(p: ^Placement) {
 }
 
 // Loads a GLB, or finds it already loaded: instances share their asset.
-placement_load_asset :: proc(p: ^Placement, path: string, shader: rl.Shader) -> (index: int, ok: bool) {
+placement_load_asset :: proc(d: ^Draw, p: ^Placement, path: string) -> (index: int, ok: bool) {
 	for &a, i in p.assets {
 		if a.path != path do continue
 		if !a.missing do return i, true
 		// a level's model that was missing: try again, in its place, so the
 		// objects that use it get it
-		m := load_model_asset(path, shader) or_return
+		m := load_model_asset(d, path) or_return
 		release_model_asset(&a)
 		a = m
 		return i, true
 	}
-	a := load_model_asset(path, shader) or_return
+	a := load_model_asset(d, path) or_return
 	append(&p.assets, a)
 	return len(p.assets) - 1, true
 }
@@ -388,7 +427,7 @@ placement_pick :: proc(p: ^Placement, ray: editor.Ray, t_surface: f32) -> u64 {
 	cands := make([dynamic]editor.Candidate, 0, len(p.ed.instances), context.temp_allocator)
 	for inst in p.ed.instances {
 		a := asset_of(p, inst)
-		if a == nil || a.model.meshCount <= 0 do continue
+		if a == nil || len(a.parts) == 0 do continue
 		lo, hi := asset_bounds(a^)
 		append(&cands, editor.Candidate{id = inst.id, world = model_matrix(a^, inst.transform, p.world_scale), lo = lo, hi = hi})
 	}
@@ -405,7 +444,7 @@ placement_mouse :: proc(
 	p: ^Placement, ray: editor.Ray, ray_ok: bool, mouse: [2]f32,
 	ter: terrain.Terrain, has_terrain: bool,
 ) {
-	clicked := editor.click_update(&p.click, rl.IsMouseButtonDown(.LEFT), mouse)
+	clicked := editor.click_update(&p.click, window.button_down(.LEFT), mouse)
 	p.cursor_ok = false
 	p.hover = 0
 	if !ray_ok || len(p.assets) == 0 do return
@@ -442,13 +481,11 @@ ROTATE_STEP_COARSE :: f32(90)
 // The keyboard, once a frame, before the mouse.
 // extent: the cloud's size, so movement speed scales with the capture.
 // has_terrain: Y/H move the offset above it rather than the plane.
-placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32, has_terrain: bool) {
-	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-	ctrl := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
-	cmd := ctrl || rl.IsKeyDown(.LEFT_SUPER) || rl.IsKeyDown(.RIGHT_SUPER)
+placement_keys :: proc(p: ^Placement, camera: Camera, extent: f32, dt: f32, has_terrain: bool) {
+	shift, ctrl, cmd := window.shift_down(), window.ctrl_down(), window.cmd_down()
 
 	// ---- undo / redo ---------------------------------------------------------
-	if cmd && rl.IsKeyPressed(.Z) {
+	if cmd && window.pressed(.Z) {
 		if shift {
 			editor.redo(&p.ed)
 		} else {
@@ -457,32 +494,32 @@ placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32,
 		p.hover = 0
 		return
 	}
-	if cmd && rl.IsKeyPressed(.Y) {
+	if cmd && window.pressed(.Y) {
 		editor.redo(&p.ed)
 		p.hover = 0
 		return
 	}
 
 	// ---- editor actions --------------------------------------------------
-	if rl.IsKeyPressed(.A) && len(p.assets) > 0 {
+	if window.pressed(.A) && len(p.assets) > 0 {
 		template := p.template
 		if sel := editor.selected(&p.ed); sel != nil do template = sel^
 		placement_begin_place(p, template)
 	}
-	if rl.IsKeyPressed(.W) do editor.begin_move(&p.ed)
-	if rl.IsKeyPressed(.DELETE) || rl.IsKeyPressed(.BACKSPACE) do editor.delete_selected(&p.ed)
-	if rl.IsKeyPressed(.ESCAPE) do editor.cancel(&p.ed)
+	if window.pressed(.W) do editor.begin_move(&p.ed)
+	if window.pressed(.DELETE) || window.pressed(.BACKSPACE) do editor.delete_selected(&p.ed)
+	if window.pressed(.ESCAPE) do editor.cancel(&p.ed)
 
 	// ---- global ------------------------------------------------------------
 	// exponential, so a held key feels the same at any size: x2 per second
 	rate := f32(math.LN2) * dt * (f32(4) if shift else f32(1))
 	factor: f32 = 1
-	if rl.IsKeyDown(.M) do factor = math.exp(rate)
-	if rl.IsKeyDown(.N) do factor = math.exp(-rate)
+	if window.down(.M) do factor = math.exp(rate)
+	if window.down(.N) do factor = math.exp(-rate)
 	if ctrl do p.world_scale *= factor // calibrating the capture
-	if rl.IsKeyPressed(.B) do p.overlay = !p.overlay
-	if rl.IsKeyPressed(.V) do p.visible = !p.visible
-	if rl.IsKeyPressed(.F) && shift {
+	if window.pressed(.B) do p.overlay = !p.overlay
+	if window.pressed(.V) do p.visible = !p.visible
+	if window.pressed(.F) && shift {
 		for inst in p.ed.instances {
 			fmt.printf("#%d %s\n", inst.id, instance_flags(p, inst, context.temp_allocator))
 		}
@@ -497,10 +534,10 @@ placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32,
 	// the level: placing it is the step.)
 	if p.ed.mode != .Place && !cmd {
 		pressed := false
-		for k in ([?]rl.KeyboardKey{.I, .J, .K, .L, .Y, .H, .Z, .U, .COMMA, .PERIOD, .T, .O}) {
-			if rl.IsKeyPressed(k) do pressed = true
+		for k in ([?]window.Key{.I, .J, .K, .L, .Y, .H, .Z, .U, .COMMA, .PERIOD, .T, .O}) {
+			if window.pressed(k) do pressed = true
 		}
-		if !ctrl && (rl.IsKeyPressed(.N) || rl.IsKeyPressed(.M)) do pressed = true
+		if !ctrl && (window.pressed(.N) || window.pressed(.M)) do pressed = true
 		if pressed {
 			editor.checkpoint(&p.ed)
 			act = editor.active(&p.ed)
@@ -509,7 +546,7 @@ placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32,
 	// held keys below: none of them with ctrl / cmd, which belong to the
 	// shortcuts (ctrl+Y redo, ctrl+N/M world scale)
 
-	if rl.IsKeyPressed(.O) && len(p.assets) > 1 do act.asset = (act.asset + 1) % len(p.assets)
+	if window.pressed(.O) && len(p.assets) > 1 do act.asset = (act.asset + 1) % len(p.assets)
 
 	speed := extent * 0.1 * dt * (f32(5) if shift else f32(1))
 	if p.ed.mode == .Select { // in Place and Move the mouse moves it
@@ -520,10 +557,10 @@ placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32,
 		f = linalg.normalize(f)
 		r := [3]f32{-f.z, 0, f.x}
 		move: [3]f32
-		if rl.IsKeyDown(.I) do move += f
-		if rl.IsKeyDown(.K) do move -= f
-		if rl.IsKeyDown(.L) do move += r
-		if rl.IsKeyDown(.J) do move -= r
+		if window.down(.I) do move += f
+		if window.down(.K) do move -= f
+		if window.down(.L) do move += r
+		if window.down(.J) do move -= r
 		act.transform.position += move * speed
 	}
 
@@ -531,29 +568,29 @@ placement_keys :: proc(p: ^Placement, camera: rl.Camera3D, extent: f32, dt: f32,
 	// correction, a few centimetres for a car's tyres)
 	if editor.snapped(act^, has_terrain) {
 		fine := speed * 0.1
-		if rl.IsKeyDown(.Y) && !cmd do act.offset += fine
-		if rl.IsKeyDown(.H) && !cmd do act.offset -= fine
+		if window.down(.Y) && !cmd do act.offset += fine
+		if window.down(.H) && !cmd do act.offset -= fine
 	} else {
-		if rl.IsKeyDown(.Y) && !cmd do act.ground += speed
-		if rl.IsKeyDown(.H) && !cmd do act.ground -= speed
+		if window.down(.Y) && !cmd do act.ground += speed
+		if window.down(.H) && !cmd do act.ground -= speed
 		act.transform.position.y = act.ground
 	}
-	if rl.IsKeyPressed(.Z) && !shift && !cmd do act.snap = Snap((int(act.snap) + 1) % len(Snap))
-	if rl.IsKeyPressed(.U) do act.align = !act.align
+	if window.pressed(.Z) && !shift && !cmd do act.snap = Snap((int(act.snap) + 1) % len(Snap))
+	if window.pressed(.U) do act.align = !act.align
 
 	step := (ROTATE_STEP_COARSE if shift else ROTATE_STEP) * math.RAD_PER_DEG
-	if rl.IsKeyPressed(.COMMA) do act.transform.rotation.y += step // counter-clockwise seen from above
-	if rl.IsKeyPressed(.PERIOD) do act.transform.rotation.y -= step
+	if window.pressed(.COMMA) do act.transform.rotation.y += step // counter-clockwise seen from above
+	if window.pressed(.PERIOD) do act.transform.rotation.y -= step
 	act.transform.rotation.y = editor.wrap_yaw(act.transform.rotation.y)
 
 	if !cmd do act.transform.scale *= factor
 
-	if rl.IsKeyPressed(.T) {
+	if window.pressed(.T) {
 		// the start transform and snap settings; the model stays
 		s := p.start
 		act.transform, act.snap, act.offset, act.align, act.ground = s.transform, s.snap, s.offset, s.align, s.ground
 	}
-	if rl.IsKeyPressed(.F) && !shift do fmt.println(instance_flags(p, act^, context.temp_allocator))
+	if window.pressed(.F) && !shift do fmt.println(instance_flags(p, act^, context.temp_allocator))
 }
 
 // An object as the command-line flags that reproduce it.
@@ -581,13 +618,13 @@ instance_flags :: proc(p: ^Placement, inst: Instance, allocator := context.alloc
 }
 
 // Every object, and the preview, into the scene pass (see main).
-placement_draw :: proc(p: ^Placement) {
+placement_draw :: proc(d: ^Draw, p: ^Placement, view_proj: Mat4) {
 	if !p.visible do return
 	for inst in p.ed.instances {
-		if a := asset_of(p, inst); a != nil do model_draw(a^, inst.transform, p.world_scale)
+		if a := asset_of(p, inst); a != nil do model_draw(d, a, inst.transform, p.world_scale, view_proj)
 	}
 	if p.ed.mode == .Place {
-		if a := asset_of(p, p.ed.preview); a != nil do model_draw(a^, p.ed.preview.transform, p.world_scale)
+		if a := asset_of(p, p.ed.preview); a != nil do model_draw(d, a, p.ed.preview.transform, p.world_scale, view_proj)
 	}
 }
 
@@ -629,35 +666,44 @@ grid_cell_m :: proc(half_m: f32) -> f32 {
 // ground grid, pivot and +Z of the active one.
 // ---------------------------------------------------------------------------
 
-OVERLAY_GRID     :: rl.Color{120, 200, 255, 90}
-OVERLAY_BOUNDS   :: rl.Color{255, 220, 90, 90}   // other objects, with B
-OVERLAY_SELECTED :: rl.Color{255, 220, 90, 255}
-OVERLAY_PREVIEW  :: rl.Color{110, 230, 255, 255} // placing, or moving
-OVERLAY_HOVER    :: rl.Color{255, 255, 255, 200}
-OVERLAY_PIVOT    :: rl.Color{255, 90, 90, 255}
-OVERLAY_FRONT    :: rl.Color{120, 255, 140, 255}
+OVERLAY_GRID     :: [4]u8{120, 200, 255, 90}
+OVERLAY_BOUNDS   :: [4]u8{255, 220, 90, 90}   // other objects, with B
+OVERLAY_SELECTED :: [4]u8{255, 220, 90, 255}
+OVERLAY_PREVIEW  :: [4]u8{110, 230, 255, 255} // placing, or moving
+OVERLAY_HOVER    :: [4]u8{255, 255, 255, 200}
+OVERLAY_PIVOT    :: [4]u8{255, 90, 90, 255}
+OVERLAY_FRONT    :: [4]u8{120, 255, 140, 255}
 
-project_point :: proc(vp: rl.Matrix, w, h: f32, q: [3]f32) -> (rl.Vector2, bool) {
-	c := vp * [4]f32{q.x, q.y, q.z, 1}
-	if c.w <= 1e-6 do return {}, false
-	ndc := c.xy / c.w
-	return {(ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h}, true
+// Where the overlay draws: the scene pass's projection * view, and the
+// picture's place on the canvas (it overhangs the window).
+Overlay :: struct {
+	canvas: ^draw.Canvas,
+	vp:     Mat4,
+	origin: [2]f32,
+	size:   [2]f32,
 }
 
-overlay_line :: proc(vp: rl.Matrix, w, h: f32, a, b: [3]f32, col: rl.Color, thick: f32 = 1) {
-	pa, oka := project_point(vp, w, h, a)
-	pb, okb := project_point(vp, w, h, b)
-	if oka && okb do rl.DrawLineEx(pa, pb, thick, col)
+project_point :: proc(o: Overlay, q: [3]f32) -> ([2]f32, bool) {
+	c := o.vp * [4]f32{q.x, q.y, q.z, 1}
+	if c.w <= 1e-6 do return {}, false
+	ndc := c.xy / c.w
+	return o.origin + {(ndc.x * 0.5 + 0.5) * o.size.x, (0.5 - ndc.y * 0.5) * o.size.y}, true
+}
+
+overlay_line :: proc(o: Overlay, a, b: [3]f32, col: [4]u8, thick: f32 = 1) {
+	pa, oka := project_point(o, a)
+	pb, okb := project_point(o, b)
+	if oka && okb do draw.canvas_line(o.canvas, pa, pb, thick, col)
 }
 
 // A grid line from a to b: straight on the plane, or draped over the terrain
 // in steps of about a cell, so the grid shows the heightmap under the object.
 overlay_ground_line :: proc(
-	vp: rl.Matrix, w, h: f32, a, b: [2]f32, plane_y: f32,
-	ter: terrain.Terrain, layer: terrain.Layer, drape: bool, col: rl.Color,
+	o: Overlay, a, b: [2]f32, plane_y: f32,
+	ter: terrain.Terrain, layer: terrain.Layer, drape: bool, col: [4]u8,
 ) {
 	if !drape {
-		overlay_line(vp, w, h, {a.x, plane_y, a.y}, {b.x, plane_y, b.y}, col)
+		overlay_line(o, {a.x, plane_y, a.y}, {b.x, plane_y, b.y}, col)
 		return
 	}
 	d := b - a
@@ -667,19 +713,19 @@ overlay_ground_line :: proc(
 		q := a + d * (f32(k) / f32(steps))
 		y, _ := terrain.sample_height(ter, q.x, q.y, layer)
 		cur := [3]f32{q.x, y, q.y}
-		if k > 0 do overlay_line(vp, w, h, prev, cur, col)
+		if k > 0 do overlay_line(o, prev, cur, col)
 		prev = cur
 	}
 }
 
-to_world :: proc(m: rl.Matrix, q: [3]f32) -> [3]f32 {
+to_world :: proc(m: Mat4, q: [3]f32) -> [3]f32 {
 	r := m * [4]f32{q.x, q.y, q.z, 1}
 	return r.xyz
 }
 
 // The model-space bounds, through the full object transform.
-overlay_bounds :: proc(a: Model_Asset, t: Transform, world_scale: f32, vp: rl.Matrix, w, h: f32, col: rl.Color, thick: f32) {
-	if a.model.meshCount <= 0 do return
+overlay_bounds :: proc(o: Overlay, a: Model_Asset, t: Transform, world_scale: f32, col: [4]u8, thick: f32) {
+	if len(a.parts) == 0 do return
 	world := model_matrix(a, t, world_scale)
 	lo, hi := asset_bounds(a)
 	corners: [8][3]f32
@@ -698,7 +744,7 @@ overlay_bounds :: proc(a: Model_Asset, t: Transform, world_scale: f32, vp: rl.Ma
 	}
 	edges := EDGES
 	for e in edges {
-		overlay_line(vp, w, h, corners[e[0]], corners[e[1]], col, thick)
+		overlay_line(o, corners[e[0]], corners[e[1]], col, thick)
 	}
 }
 
@@ -706,7 +752,7 @@ overlay_bounds :: proc(a: Model_Asset, t: Transform, world_scale: f32, vp: rl.Ma
 // scale can be checked against the object at a glance; its pivot cross and the
 // model's +Z as its "front".
 overlay_details :: proc(
-	a: Model_Asset, inst: Instance, world_scale: f32, vp: rl.Matrix, w, h: f32,
+	o: Overlay, a: Model_Asset, inst: Instance, world_scale: f32,
 	ter: terrain.Terrain, has_terrain: bool,
 ) {
 	t := inst.transform
@@ -721,53 +767,48 @@ overlay_details :: proc(
 	half := f32(n) * cell
 	c := t.position
 	for k in -n ..= n {
-		o := f32(k) * cell
-		overlay_ground_line(vp, w, h, {c.x - half, c.z + o}, {c.x + half, c.z + o}, inst.ground, ter, layer, drape, OVERLAY_GRID)
-		overlay_ground_line(vp, w, h, {c.x + o, c.z - half}, {c.x + o, c.z + half}, inst.ground, ter, layer, drape, OVERLAY_GRID)
+		at := f32(k) * cell
+		overlay_ground_line(o, {c.x - half, c.z + at}, {c.x + half, c.z + at}, inst.ground, ter, layer, drape, OVERLAY_GRID)
+		overlay_ground_line(o, {c.x + at, c.z - half}, {c.x + at, c.z + half}, inst.ground, ter, layer, drape, OVERLAY_GRID)
 	}
 
-	if a.model.meshCount <= 0 do return
+	if len(a.parts) == 0 do return
 	foot := foot_m * world_scale
 	world := model_matrix(a, t, world_scale)
 	arm := foot * 0.15 / max(t.scale.x * world_scale, 1e-12) // model units
 	pv := a.pivot
-	overlay_line(vp, w, h, to_world(world, pv - {arm, 0, 0}), to_world(world, pv + {arm, 0, 0}), OVERLAY_PIVOT, 2)
-	overlay_line(vp, w, h, to_world(world, pv - {0, 0, arm}), to_world(world, pv + {0, 0, arm}), OVERLAY_PIVOT, 2)
+	overlay_line(o, to_world(world, pv - {arm, 0, 0}), to_world(world, pv + {arm, 0, 0}), OVERLAY_PIVOT, 2)
+	overlay_line(o, to_world(world, pv - {0, 0, arm}), to_world(world, pv + {0, 0, arm}), OVERLAY_PIVOT, 2)
 	front := to_world(world, a.pivot + {0, 0, a.size.z * 0.5 + a.size.z * 0.25})
-	overlay_line(vp, w, h, c, front, OVERLAY_FRONT, 2)
-	if tip, ok := project_point(vp, w, h, front); ok {
-		rl.DrawText("+Z", i32(tip.x) + 4, i32(tip.y) - 8, 16, OVERLAY_FRONT)
+	overlay_line(o, c, front, OVERLAY_FRONT, 2)
+	if tip, ok := project_point(o, front); ok {
+		draw.canvas_text(o.canvas, "+Z", tip.x + 4, tip.y - 8, 16, OVERLAY_FRONT)
 	}
 }
 
-// w, h: size of the drawn picture in screen pixels (art size * pixel size)
-draw_placement_overlay :: proc(
-	p: ^Placement, view_m, proj_m: rl.Matrix, w, h: f32,
-	ter: terrain.Terrain, has_terrain: bool,
-) {
+draw_placement_overlay :: proc(o: Overlay, p: ^Placement, ter: terrain.Terrain, has_terrain: bool) {
 	if !p.visible do return
-	vp := proj_m * view_m
 	moving := p.ed.mode == .Move
 	for inst in p.ed.instances {
 		a := asset_of(p, inst)
 		if a == nil do continue
 		switch {
 		case inst.id == p.ed.selected:
-			overlay_bounds(a^, inst.transform, p.world_scale, vp, w, h, OVERLAY_PREVIEW if moving else OVERLAY_SELECTED, 2)
+			overlay_bounds(o, a^, inst.transform, p.world_scale, OVERLAY_PREVIEW if moving else OVERLAY_SELECTED, 2)
 		case inst.id == p.hover:
-			overlay_bounds(a^, inst.transform, p.world_scale, vp, w, h, OVERLAY_HOVER, 1)
+			overlay_bounds(o, a^, inst.transform, p.world_scale, OVERLAY_HOVER, 1)
 		case p.overlay:
-			overlay_bounds(a^, inst.transform, p.world_scale, vp, w, h, OVERLAY_BOUNDS, 1)
+			overlay_bounds(o, a^, inst.transform, p.world_scale, OVERLAY_BOUNDS, 1)
 		}
 	}
 	if p.ed.mode == .Place {
 		if a := asset_of(p, p.ed.preview); a != nil {
-			overlay_bounds(a^, p.ed.preview.transform, p.world_scale, vp, w, h, OVERLAY_PREVIEW, 2)
+			overlay_bounds(o, a^, p.ed.preview.transform, p.world_scale, OVERLAY_PREVIEW, 2)
 		}
 	}
 	if p.overlay {
 		if act := editor.active(&p.ed); act != nil {
-			if a := asset_of(p, act^); a != nil do overlay_details(a^, act^, p.world_scale, vp, w, h, ter, has_terrain)
+			if a := asset_of(p, act^); a != nil do overlay_details(o, a^, act^, p.world_scale, ter, has_terrain)
 		}
 	}
 }

@@ -3,8 +3,8 @@ package editor
 // Mouse to world: a ray from the cursor through the scene, where it meets the
 // terrain, and which object it hits first.
 //
-// The matrices are raylib's (row-major storage, column-vector maths: M * v),
-// the same ones the scene pass draws with, so a pick lines up with the picture
+// The matrices are the ones the scene pass draws with (column-vector maths:
+// M * v; clip depth 0 to 1, as WebGPU's), so a pick lines up with the picture
 // whatever the camera (orthographic game view or perspective free view).
 
 import "core:math"
@@ -12,7 +12,7 @@ import "core:math/linalg"
 
 import "../terrain"
 
-Mat4 :: #row_major matrix[4, 4]f32 // = rl.Matrix
+Mat4 :: matrix[4, 4]f32
 
 Ray :: struct {
 	origin: [3]f32,
@@ -28,7 +28,7 @@ Ray :: struct {
 // orthographic game camera all rays are parallel and in the perspective one
 // they fan out from the eye.
 screen_ray :: proc(inv_vp: Mat4, ndc: [2]f32) -> (r: Ray, ok: bool) {
-	a := inv_vp * [4]f32{ndc.x, ndc.y, -1, 1}
+	a := inv_vp * [4]f32{ndc.x, ndc.y, 0, 1}
 	b := inv_vp * [4]f32{ndc.x, ndc.y, 1, 1}
 	if abs(a.w) < 1e-12 || abs(b.w) < 1e-12 do return {}, false
 	near := a.xyz / a.w

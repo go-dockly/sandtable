@@ -26,7 +26,7 @@
 - Flat roofs wider than 40 m count as ground.
 
 ```
-odin run . -o:speed -- ../ospz/models/krakow.spz --world-scale 0.005 --model assets/models/car/volkswagen_typ-82.glb --align
+./sandtable ../ospz/models/krakow.spz --world-scale 0.005 --model assets/models/car/volkswagen_typ-82.glb --align
 ```
 
 Press `Tab` to see the grey-box.

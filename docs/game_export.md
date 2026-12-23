@@ -14,7 +14,7 @@
 
 ```
 cd ../commandos
-odin run . -- ../sandtable/levels/krakow/build/mission.json
+./commandos ../sandtable/levels/krakow/build/mission.json
 ```
 
 **How it is tested:**

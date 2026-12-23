@@ -151,7 +151,7 @@ This replaces today's export, which writes 2D rectangles into the mission. That 
 One Odin package, `gamemap`, holds the format, movement and sight. The game runs on it and sandtable previews with it, so what you see in the editor is what guards will do.
 
 - **Where it lives.** My pick is inside commandos (`commandos/gamemap`), since the game owns its rules. sandtable imports it the way CI already imports commandos (`-collection:cmd=../commandos`). A repo of its own is the alternative; see open questions.
-- **Rules.** No raylib, no clock, no randomness: the same map and inputs give the same answer on every machine. Tested in its own package, run by both repos' CI.
+- **Rules.** No window, no GPU, no clock, no randomness: the same map and inputs give the same answer on every machine. Tested in its own package, run by both repos' CI.
 - **Not in it.** Building the map from a capture needs the terrain proxy, so that stays in sandtable. gamemap never imports sandtable.
 
 The API, roughly:

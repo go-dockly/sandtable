@@ -1,4 +1,4 @@
-package main
+package pixelart
 
 // Palettes for the post pass.
 //
@@ -11,7 +11,7 @@ package main
 //               a sample of the original game.
 //
 // The background is always entry 0, so solid pixels never snap to it
-// (see nearest() in post.odin).
+// (see nearest in post.odin and reference.odin).
 
 import "core:slice"
 

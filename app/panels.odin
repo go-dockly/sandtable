@@ -17,10 +17,13 @@ import "core:math"
 import "core:time"
 
 import mu "vendor:microui"
-import rl "vendor:raylib"
+
+import "../../owgpu/draw"
+import "../../owgpu/window"
 
 import "../artgrid"
 import "../editor"
+import "../pixelart"
 import "../scene"
 
 LEVELS_ROOT    :: "levels"
@@ -51,11 +54,11 @@ Ui_Env :: struct {
 	p:           ^Placement,
 	wt:          ^World_Terrain,
 	wm:          ^World_Map,
-	cfg:         ^Post_Settings,
+	cfg:         ^pixelart.Settings,
 	crisp_alpha: ^f32,
 	grade:       ^f32,
 	tune:        ^Pixel_Tune,
-	palette:     Palette_Mode,
+	palette:     pixelart.Palette_Mode,
 	game_cam:    bool,
 	px:          scene.Pixel,
 	grid:        artgrid.Grid,
@@ -122,8 +125,8 @@ draw_message :: proc(ui: ^Ui, lv: ^Level_State, win: [2]f32) {
 	text := string(lv.message[:lv.msg_len])
 	w := ui_measure(ui, text)
 	x, y := f32(10), win.y - UI_TEXT - 18
-	rl.DrawRectangleRec({x - 6, y - 5, w + 12, UI_TEXT + 10}, {20, 21, 25, 220})
-	ui_text(ui, text, x, y, {235, 110, 95, 255} if lv.msg_bad else {232, 233, 236, 255}, shadow = false)
+	draw.canvas_rect(ui.canvas, x - 6, y - 5, w + 12, UI_TEXT + 10, {20, 21, 25, 220})
+	ui_text(ui, text, x, y, {235, 110, 95, 255} if lv.msg_bad else {232, 233, 236, 255})
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +177,6 @@ panel_level :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 			if .SUBMIT in mu.button(ctx, label, opt = {}) && !current do ps.open_level = path
 			mu.pop_id(ctx)
 		}
-		mu.end_treenode(ctx)
 	}
 }
 
@@ -285,7 +287,7 @@ panel_look :: proc(ui: ^Ui, e: Ui_Env) {
 	ctx := ui.ctx
 	if .ACTIVE not_in mu.header(ctx, "Look", {.EXPANDED}) do return
 	value_row(ctx, "capture", short_path(e.title))
-	value_row(ctx, "splats", fmt.tprintf("%.2f M, %d fps", f32(e.splats) / 1e6, rl.GetFPS()))
+	value_row(ctx, "splats", fmt.tprintf("%.2f M, %.0f fps", f32(e.splats) / 1e6, window.fps()))
 	value_row(ctx, "art", fmt.tprintf("%d × %d, ss %d", e.grid.w, e.grid.h, e.cfg.ss))
 
 	half := (UI_RIGHT_W - 2 * ctx.style.padding - ctx.style.spacing - 12) / 2

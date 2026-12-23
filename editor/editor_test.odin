@@ -2,8 +2,8 @@ package editor
 
 // odin test editor
 //
-// The cameras are built with core:math/linalg the way raylib builds them
-// (look-at view, OpenGL clip space), so the tests need no window.
+// The cameras are built as the app's (look-at view, WebGPU's clip space), so
+// the tests need no window.
 
 import "core:math"
 import "core:math/linalg"
@@ -19,6 +19,14 @@ Cam :: struct {
 	view, proj: Mat4,
 }
 
+// OpenGL's clip depth, -1 to 1, which linalg's projections have, to 0 to 1.
+CLIP :: Mat4{
+	1, 0, 0, 0,
+	0, 1, 0, 0,
+	0, 0, 0.5, 0.5,
+	0, 0, 0, 1,
+}
+
 // The game camera: orthographic, 38 degrees down, from azimuth `az`.
 iso_cam :: proc(target: [3]f32, az_deg, view_h, aspect: f32) -> Cam {
 	az := az_deg * math.RAD_PER_DEG
@@ -27,15 +35,15 @@ iso_cam :: proc(target: [3]f32, az_deg, view_h, aspect: f32) -> Cam {
 	eye := target + dist * [3]f32{math.cos(el) * math.sin(az), math.sin(el), math.cos(el) * math.cos(az)}
 	hh := view_h * 0.5
 	return Cam{
-		view = Mat4(linalg.matrix4_look_at_f32(eye, target, {0, 1, 0})),
-		proj = Mat4(linalg.matrix_ortho3d_f32(-hh * aspect, hh * aspect, -hh, hh, dist * 0.1, dist * 2)),
+		view = linalg.matrix4_look_at_f32(eye, target, {0, 1, 0}),
+		proj = CLIP * linalg.matrix_ortho3d_f32(-hh * aspect, hh * aspect, -hh, hh, dist * 0.1, dist * 2),
 	}
 }
 
 persp_cam :: proc(eye, target: [3]f32, aspect: f32) -> Cam {
 	return Cam{
-		view = Mat4(linalg.matrix4_look_at_f32(eye, target, {0, 1, 0})),
-		proj = Mat4(linalg.matrix4_perspective_f32(40 * math.RAD_PER_DEG, aspect, 0.05, 500)),
+		view = linalg.matrix4_look_at_f32(eye, target, {0, 1, 0}),
+		proj = CLIP * linalg.matrix4_perspective_f32(40 * math.RAD_PER_DEG, aspect, 0.05, 500),
 	}
 }
 

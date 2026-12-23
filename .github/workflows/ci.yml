@@ -1,0 +1,118 @@
+name: ci
+
+# Every push to main and pull request, headless on Linux: lavapipe (Mesa's CPU
+# Vulkan) under Xvfb is ok for checks, useless for timing. Two jobs side by
+# side:
+#   build     build, vet over every package, the packages' tests, and the
+#             export through commandos' own loader, collision and A*
+#   fixtures  testdata/run.sh: --check, and the app from a capture to a mission
+#             that commandos plays
+#
+# The toolchain is owgpu's action, from its checkout.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COLLECTIONS: -collection:cmd=../commandos
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sandtable
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/commandos
+          path: commandos
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/osplat
+          path: osplat
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/owgpu
+          path: owgpu
+      - uses: actions/checkout@v4 # ospz and ozstd at osplat's commits (its .github/actions/setup)
+        with:
+          repository: algo-boyz/ospz
+          ref: 83e9e3a700bd3cab527320b07c9598a061a0521a
+          path: ospz
+      - uses: actions/checkout@v4
+        with:
+          repository: algo-boyz/ozstd
+          ref: ba8d062ecf58c5704ffeeac59a8ee9729e6a0f32
+          path: ozstd
+      - uses: ./owgpu/.github/actions/setup
+      - name: Build
+        working-directory: sandtable
+        run: odin build app -out:sandtable -o:speed $COLLECTIONS
+      - name: Vet
+        # ospz and ozstd fail -vet themselves: vet ours only
+        working-directory: sandtable
+        run: |
+          odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,glb,gamemap $COLLECTIONS
+          for p in terrain editor scene mapgen artgrid glb; do odin check $p -no-entry-point -vet -strict-style $COLLECTIONS; done
+      - name: Tests
+        working-directory: sandtable
+        run: |
+          for p in terrain editor scene mapgen artgrid glb pixelart; do odin test $p $COLLECTIONS; done
+      - name: gamemap (commandos)
+        working-directory: commandos
+        run: odin test gamemap
+      - name: The export against commandos
+        working-directory: sandtable
+        run: odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.
+
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sandtable
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/commandos
+          path: commandos
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/osplat
+          path: osplat
+      - uses: actions/checkout@v4
+        with:
+          repository: go-dockly/owgpu
+          path: owgpu
+      - uses: actions/checkout@v4 # ospz and ozstd at osplat's commits (its .github/actions/setup)
+        with:
+          repository: algo-boyz/ospz
+          ref: 83e9e3a700bd3cab527320b07c9598a061a0521a
+          path: ospz
+      - uses: actions/checkout@v4
+        with:
+          repository: algo-boyz/ozstd
+          ref: ba8d062ecf58c5704ffeeac59a8ee9729e6a0f32
+          path: ozstd
+      - uses: ./owgpu/.github/actions/setup
+      - name: Build
+        working-directory: sandtable
+        run: odin build app -out:sandtable -o:speed $COLLECTIONS
+      - name: testdata/run.sh
+        working-directory: sandtable
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" testdata/run.sh ./sandtable "$RUNNER_TEMP/fixtures"
+      - name: Pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/fixtures/*.png

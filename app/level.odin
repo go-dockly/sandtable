@@ -1,6 +1,6 @@
 package main
 
-// Block 3 glue: the level file (scene/scene.odin) on the raylib side.
+// Block 3 glue: the level file (scene/scene.odin) on the window's side.
 //
 //   sandtable levels/krakow/level.json      reopen a level: capture, models,
 //                                           objects, world scale and view
@@ -27,8 +27,6 @@ import "core:math"
 import "core:os"
 import "core:strings"
 import "core:time"
-
-import rl "vendor:raylib"
 
 import "../mapgen"
 import "../terrain"
@@ -220,11 +218,11 @@ level_autosave :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell
 // becomes a placeholder that keeps its path, so the objects keep their
 // reference and a save loses nothing), objects, ids, world scale and tilt.
 // Returns how many models are missing.
-placement_apply_level :: proc(p: ^Placement, l: scene.Level, level_path: string, shader: rl.Shader) -> (missing: int) {
+placement_apply_level :: proc(d: ^Draw, p: ^Placement, l: scene.Level, level_path: string) -> (missing: int) {
 	index := make([]int, len(l.assets), context.temp_allocator)
 	for a, i in l.assets {
 		path := scene.resolve(level_path, a.path, context.temp_allocator)
-		if idx, ok := placement_load_asset(p, path, shader); ok {
+		if idx, ok := placement_load_asset(d, p, path); ok {
 			index[i] = idx
 		} else {
 			index[i] = placement_add_placeholder(p, path)
@@ -259,9 +257,9 @@ placement_add_placeholder :: proc(p: ^Placement, path: string) -> int {
 // world scale or cell differ), models, objects and view. Nothing changes if it
 // cannot be read or its capture cannot be loaded.
 open_level :: proc(
-	path: string,
-	view: ^Splat_View, cloud_path: ^string, free_cam: ^rl.Camera3D, iso: ^Iso,
-	p: ^Placement, wt: ^World_Terrain, lv: ^Level_State, shader: rl.Shader,
+	d: ^Draw, path: string,
+	view: ^Splat_View, cloud_path: ^string, free_cam: ^Camera, iso: ^Iso,
+	p: ^Placement, wt: ^World_Terrain, lv: ^Level_State,
 	keep_cloud := false, // the capture was given on the command line: it wins
 ) -> (missing: int, ok: bool) {
 	l := level_read(path) or_return
@@ -270,9 +268,9 @@ open_level :: proc(
 	cloud := scene.resolve(path, l.terrain, context.temp_allocator)
 	new_cloud := !keep_cloud && len(cloud) > 0 && !scene.same_path(cloud, cloud_path^)
 	if new_cloud {
-		next, e := load_view(cloud)
-		if e != .None {
-			level_say(lv, true, "level %s: capture %s: %v", path, cloud, e)
+		next, e := load_view(d.g, cloud)
+		if e != "" {
+			level_say(lv, true, "level %s: capture %s: %s", path, cloud, e)
 			return 0, false
 		}
 		release_view(view)
@@ -283,10 +281,10 @@ open_level :: proc(
 	}
 	if new_cloud || wt.cell_m != l.terrain_cell || abs(wt.built_scale / l.world_scale - 1) > 1e-6 || !wt.ok {
 		wt.cell_m = l.terrain_cell
-		world_terrain_build(wt, view^, l.world_scale, shader)
+		world_terrain_build(d, wt, view^, l.world_scale)
 	}
 
-	missing = placement_apply_level(p, l, path, shader)
+	missing = placement_apply_level(d, p, l, path)
 	if v, has := l.view.?; has && v.view_height > 0 {
 		iso.target, iso.azimuth = v.target, v.azimuth
 		iso.view_height = clamp(v.view_height, iso.min_height, iso.max_height)
@@ -376,7 +374,7 @@ NAV_CELLS_HINT :: 200 * 200
 // ctrl+E: writes the mission, and the gameplay map next to it. The level
 // keeps the game section (region and paths) and the map's yaw, so the next
 // export maps to the same coordinates; save the level to keep them.
-level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: World_Terrain, wm: ^World_Map, shader: rl.Shader) {
+level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: World_Terrain, wm: ^World_Map) {
 	g, ok := level_game(lv, p, wt)
 	if !ok {
 		level_say(lv, true, "export: no terrain and no objects, nothing to map")
@@ -419,7 +417,7 @@ level_export :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, wt: Wo
 
 	// the gameplay map first, so the mission can point at it: the game plays
 	// every mission on one, so without a map there is no mission
-	if !world_map_build(wm, lv, p, wt, shader) {
+	if !world_map_build(d, wm, lv, p, wt) {
 		level_say(lv, true, "export: no gameplay map (it is built from the capture's terrain): nothing written")
 		return
 	}

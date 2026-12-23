@@ -1,6 +1,6 @@
 package scene
 
-// Block 3: the level file. Without raylib, so it can be tested
+// Block 3: the level file. Without a window, so it can be tested
 // (`odin test scene`) like terrain/ and editor/.
 //
 // A level is a small JSON file that references the capture and the models; it

@@ -2,7 +2,28 @@ package main
 
 import "core:math"
 import "core:math/linalg"
-import rl "vendor:raylib"
+
+import "../../osplat/cpu"
+import "../../owgpu/window"
+
+// Where the scene is seen from. y up, looking from position to target.
+Camera :: struct {
+	position: [3]f32,
+	target:   [3]f32,
+	fovy:     f32,  // perspective: the vertical field of view, degrees; ortho: the view's height, world units
+	ortho:    bool,
+}
+
+camera_view :: proc(c: Camera) -> Mat4 {
+	return cpu.look_at(c.position, c.target, {0, 1, 0})
+}
+
+// Clip depth runs from 0 at near to 1 at far, as WebGPU has it.
+camera_projection :: proc(c: Camera, aspect, near, far: f32) -> Mat4 {
+	if !c.ortho do return cpu.perspective(c.fovy, aspect, near, far)
+	half := [2]f32{c.fovy * 0.5 * aspect, c.fovy * 0.5}
+	return cpu.ortho(-half.x, half.x, -half.y, half.y, near, far)
+}
 
 // ---------------------------------------------------------------------------
 // Game camera: isometric and orthographic, the Commandos view.
@@ -35,8 +56,7 @@ Iso :: struct {
 	max_height:  f32,
 	framed_height: f32, // view_height when framed: the default pixel section's scale
 	distance:    f32, // camera to target; only sets where the near/far planes sit
-	dragging:    bool,
-	prev_mouse:  rl.Vector2,
+	dragging:    bool, // since last frame, so the mouse's move is a drag
 }
 
 // Fit a cloud: `extent` is its largest robust dimension (see robust_bounds).
@@ -52,16 +72,15 @@ iso_frame :: proc(c: ^Iso, center: [3]f32, extent: f32) {
 	c.distance = e * 6
 }
 
-iso_camera :: proc(c: Iso) -> rl.Camera3D {
+iso_camera :: proc(c: Iso) -> Camera {
 	az := c.azimuth * math.RAD_PER_DEG
 	el := c.elevation * math.RAD_PER_DEG
 	horizontal := c.distance * math.cos(el)
-	return rl.Camera3D{
+	return Camera{
 		position = c.target + {horizontal * math.sin(az), c.distance * math.sin(el), horizontal * math.cos(az)},
 		target = c.target,
-		up = {0, 1, 0},
 		fovy = c.view_height, // main replaces it with the art target's height
-		projection = .ORTHOGRAPHIC,
+		ortho = true,
 	}
 }
 
@@ -80,27 +99,25 @@ ISO_DEG_PER_WHEEL :: f32(6)   // horizontal two-finger swipe rotation
 //   Left / Right arrow              rotate by 90 degrees
 // use_mouse: false while the mouse is on the UI's panels.
 iso_update :: proc(c: ^Iso, screen_h: f32, left_drag: bool, use_mouse := true) {
-	// raylib's GetMouseWheelMove returns whichever axis is larger, so on a
-	// trackpad a sideways swipe used to zoom. Split the axes.
-	wheel := rl.GetMouseWheelMoveV() if use_mouse else {}
+	// the axes apart: on a trackpad a sideways swipe must not zoom
+	wheel := window.wheel() if use_mouse else {}
 	if wheel.y != 0 {
 		c.view_height = clamp(c.view_height * (1 - wheel.y * 0.1), c.min_height, c.max_height)
 	}
 	if wheel.x != 0 {
 		c.azimuth += wheel.x * ISO_DEG_PER_WHEEL
 	}
-	if rl.IsKeyPressed(.LEFT) do c.azimuth -= 90
-	if rl.IsKeyPressed(.RIGHT) do c.azimuth += 90
+	if window.pressed(.LEFT) do c.azimuth -= 90
+	if window.pressed(.RIGHT) do c.azimuth += 90
 
-	shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-	left := rl.IsMouseButtonDown(.LEFT)
-	pan := use_mouse && ((shift && left) || rl.IsMouseButtonDown(.RIGHT) || rl.IsMouseButtonDown(.MIDDLE))
+	shift := window.shift_down()
+	left := window.button_down(.LEFT)
+	pan := use_mouse && ((shift && left) || window.button_down(.RIGHT) || window.button_down(.MIDDLE))
 	rotate := use_mouse && left && !shift && left_drag
 
 	if pan || rotate {
-		mouse := rl.GetMousePosition()
 		if c.dragging {
-			delta := mouse - c.prev_mouse
+			delta := window.mouse_delta()
 			if pan {
 				per_px := c.view_height / max(screen_h, 1)
 				az := c.azimuth * math.RAD_PER_DEG
@@ -112,7 +129,6 @@ iso_update :: proc(c: ^Iso, screen_h: f32, left_drag: bool, use_mouse := true) {
 				c.azimuth -= delta.x * ISO_DEG_PER_PX
 			}
 		}
-		c.prev_mouse = mouse
 		c.dragging = true
 	} else {
 		c.dragging = false
@@ -126,32 +142,30 @@ iso_update :: proc(c: ^Iso, screen_h: f32, left_drag: bool, use_mouse := true) {
 // ospz/viewer/main.odin.
 // ---------------------------------------------------------------------------
 
-frame_camera :: proc(camera: ^rl.Camera3D, v: Splat_View) {
+frame_camera :: proc(camera: ^Camera, v: Splat_View) {
 	dist := v.extent * 1.6
 	if dist < 0.5 do dist = 2
 	camera^ = {
-		position   = v.center + {dist, dist * 0.45, dist},
-		target     = v.center,
-		up         = {0, 1, 0},
-		fovy       = 40,
-		projection = .PERSPECTIVE,
+		position = v.center + {dist, dist * 0.45, dist},
+		target   = v.center,
+		fovy     = 40,
 	}
 }
 
 // left_drag: as iso_update, orbit only once a left press is a drag
-update_orbit :: proc(c: ^rl.Camera3D, left_drag: bool, use_mouse := true) {
+update_orbit :: proc(c: ^Camera, left_drag: bool, use_mouse := true) {
 	if !use_mouse do return
 	d := c.position - c.target
 	dist := linalg.vector_length(d)
 	yaw := math.atan2(d.x, d.z)
 	pitch := math.asin(clamp(d.y / dist, -1, 1))
 
-	if rl.IsMouseButtonDown(.LEFT) && left_drag {
-		m := rl.GetMouseDelta()
+	if window.button_down(.LEFT) && left_drag {
+		m := window.mouse_delta()
 		yaw -= m.x * 0.005
 		pitch = clamp(pitch + m.y * 0.005, -1.5, 1.5)
 	}
-	dist = max(dist * (1 - rl.GetMouseWheelMoveV().y * 0.1), 0.01) // y only: sideways trackpad swipes must not zoom
+	dist = max(dist * (1 - window.wheel().y * 0.1), 0.01) // y only: sideways trackpad swipes must not zoom
 
 	c.position = c.target + dist * [3]f32{
 		math.cos(pitch) * math.sin(yaw),

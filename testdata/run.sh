@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# The whole way through the app, without anyone at the window: a made-up
+# capture opened, a car stood in it, every view drawn, the level saved, opened
+# again and exported, and the export played by commandos. Each step prints
+# PASS or FAIL with what it measured; the exit code is the number that failed.
+#
+#   testdata/run.sh [./sandtable] [WORKDIR]
+#
+# Needs owgpu, osplat and commandos checked out beside sandtable, odin on PATH (for
+# osplat's testdata/synth and for commandos), python3 with numpy and Pillow,
+# and a GPU or lavapipe with a display (Xvfb). The limits are well inside what
+# the fixtures give and well outside what a break gives: each one was seen to
+# fail with the code it guards broken on purpose.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+beside=$(cd "$here/../.." && pwd)
+bin=$(realpath "${1:-./sandtable}")
+work=${2:-$(mktemp -d)}
+mkdir -p "$work" && work=$(cd "$work" && pwd)
+failed=0
+
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; failed=$((failed + 1)); }
+# ok NAME COMMAND...: it exits 0; its output is in LOG
+log=$work/log
+ok() {
+	local name=$1
+	shift
+	if "$@" >"$log" 2>&1; then pass "$name"; else fail "$name (exit $?)"; tail -15 "$log"; fi
+}
+# exits NAME CODE COMMAND...
+exits() {
+	local name=$1 want=$2
+	shift 2
+	"$@" >"$log" 2>&1
+	local got=$?
+	if [ $got = "$want" ]; then pass "$name"; else fail "$name: exit $got, not $want"; tail -5 "$log"; fi
+}
+# looks NAME CONDITION PICTURE [PICTURE]: python over a, b (floats 0..1, h x w
+# x 3) and share(mask), the part of the picture where it holds
+looks() {
+	local name=$1 cond=$2
+	shift 2
+	python3 - "$name" "$cond" "$@" <<-'P' || failed=$((failed + 1))
+		import sys
+		import numpy as np
+		from PIL import Image
+		name, cond, files = sys.argv[1], sys.argv[2], sys.argv[3:]
+		try:
+		    v = [np.asarray(Image.open(f).convert("RGB")) / 255.0 for f in files]
+		except OSError as e:
+		    print("FAIL ", name, e); sys.exit(1)
+		a, b = v[0], v[-1]
+		r, g, bl = a[..., 0], a[..., 1], a[..., 2]
+		share = lambda m: float(np.mean(m))
+		got = eval(cond)
+		print("PASS " if got else "FAIL ", name)
+		sys.exit(0 if got else 1)
+	P
+}
+
+cd "$work" || exit 1
+rm -rf levels ./*.png bench.json
+ok "the GPU's passes against their references (--check)" "$bin" --check
+ok "a capture of 60,000 splats" odin run "$beside/osplat/testdata/synth" -out:"$work/synth" -- town.ply 60000
+ok "a car" python3 "$here/car_glb.py" car.glb
+
+# F1 hides the panels, Escape lets go of the car
+open=("$bin" town.ply --model car.glb --pos 0,0,8 --yaw 30)
+shot() {
+	local name=$1 keys=$2
+	ok "picture: $name" "${open[@]}" --press "F1,ESCAPE$keys" --shot "$name.png"
+}
+shot game ""
+shot soft ",X"
+shot free ",C"
+shot box ",TAB"
+shot both ",TAB,TAB"
+shot map ",TAB,TAB,TAB"
+shot commandos ",P"
+shot plain ",V"
+ok "picture: panels" "${open[@]}" --shot panels.png
+
+lawn="share((g > 1.3 * r) & (g > 1.3 * bl))" # game 0.126, both 0.088, map 0.021, box 0
+drawn="share(a.max(2) > 0.2)"                # between 0.14 and 0.18, free 0.085
+apart="share(np.abs(a - b).max(2) > 0.1)"
+looks "the lawn, an eighth of the window" "0.1 < $lawn < 0.15 and 0.12 < $drawn < 0.17" game.png
+looks "soft splats are another picture" "0.05 < share(np.abs(a - b).max(2) > 0.02) < 0.2 and $apart < 0.03" game.png soft.png
+looks "the free camera, from farther" "0.04 < $lawn < 0.1 and $apart > 0.05" free.png game.png
+looks "the grey-box has no lawn" "$lawn < 0.01 and $drawn > 0.13" box.png
+looks "grey-box and splats together" "0.05 < $lawn < 0.12 and $drawn > 0.13" both.png
+looks "the map" "$lawn < 0.05 and $apart > 0.1 and $drawn > 0.1" map.png game.png
+looks "Commandos' palette is duller" "np.ptp(a, axis=2).mean() < 0.8 * np.ptp(b, axis=2).mean()" commandos.png game.png
+looks "the car: a small red thing" "0.0005 < $apart < 0.004 and (lambda c: c[0] > 1.2 * c[2])(a[np.abs(a - b).max(2) > 0.1].mean(0))" game.png plain.png
+looks "the panels, left and right" "share(np.abs(a - b)[:, :300].max(2) > 0.02) > 0.5 and share(np.abs(a - b)[:, -300:].max(2) > 0.02) > 0.3" panels.png game.png
+
+ok "saved and exported" "${open[@]}" --press "F1,ESCAPE,ctrl+E,ctrl+S" --shot saved.png
+for f in level.json build/map.json build/map.bin build/mission.json build/terrain.ground.pgm; do
+	if [ -s "levels/town/$f" ]; then pass "wrote $f"; else fail "wrote $f"; fi
+done
+ok "opened again" "$bin" levels/town/level.json --press "F1,ESCAPE" --shot again.png
+looks "and the same, over the message line" "share(np.abs(a - b)[:650].max(2) > 0.02) < 0.001" again.png game.png
+ok "the speed test" "$bin" levels/town/level.json --bench 5
+ok "its five phases, half the splats in one" python3 -c "
+import json
+p = json.load(open('bench.json'))['phases']
+assert len(p) == 5 and all(x['frames'] > 0 for x in p)
+assert abs(p[2]['splatsDrawn'] / p[0]['splatsDrawn'] - 0.5) < 0.1, p[2]['splatsDrawn']
+assert p[0]['sorts'] == 0 and p[4]['sorts'] > 0, [x['sorts'] for x in p]"
+
+ok "commandos builds" odin build "$beside/commandos" -out:"$work/commandos" -o:speed
+ok "commandos plays the export" ./commandos levels/town/build/mission.json --shot played.png
+looks "its floor and its solids" "share(np.abs(a - np.array([150, 152, 140]) / 255).max(2) < 0.02) > 0.1 and share(np.abs(a - np.array([150, 110, 80]) / 255).max(2) < 0.02) > 0.001" played.png
+
+exits "a capture that is not there: exit 1" 1 "$bin" nowhere.ply --shot no.png
+exits "a level that is not there: exit 1" 1 "$bin" nowhere.json
+exits "an unknown flag: exit 2" 2 "$bin" --nonsense 1
+
+echo
+if [ $failed = 0 ]; then echo "all passed"; else echo "$failed failed (in $work)"; fi
+exit $failed

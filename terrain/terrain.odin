@@ -24,7 +24,7 @@ package terrain
 // overhangs, bridges and interiors are not represented. That is enough for
 // standing objects on the ground and for a grey-box of the level.
 //
-// No raylib in here, so the package can be tested on its own:
+// No window in here, so the package can be tested on its own:
 //   odin test terrain
 
 import "core:encoding/json"
@@ -423,7 +423,7 @@ normal_from_gradient :: proc(dydx, dydz: f32) -> [3]f32 {
 //
 //   center   world x, z of the pivot
 //   half     half size of the footprint in the object's own x and z, world units
-//   yaw      the object's rotation around +Y, radians (raylib's MatrixRotateY)
+//   yaw      the object's rotation around +Y, radians, counter-clockwise from above
 //   max_tilt the normal is clamped to this angle from vertical, radians
 //
 // height is the plane at the pivot; normal is the plane's, clamped.

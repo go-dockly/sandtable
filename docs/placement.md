@@ -21,7 +21,7 @@
 
 **How it tested:**
 - **Unit tests:** `odin test editor`, 13 pass. They cover:
-  - Cursor rays through orthographic and perspective cameras, rebuilt with `core:math/linalg` like raylib's. A ray from any projected point passes within 1 mm of it.
+  - Cursor rays through orthographic and perspective cameras, rebuilt with `core:math/linalg` like the app's. A ray from any projected point passes within 1 mm of it.
   - Rays against turned, scaled boxes, including slanted rays and rays that start inside.
   - Nearest-object picking, and objects hidden behind the terrain.
   - The cursor on a sloped street with a building, at Krakow's 0.005 scale: it lands on the street, on the roof (not the ground behind it), or on the plane when there's no terrain.
@@ -35,7 +35,7 @@
 - Levels aren't saved yet (Block 3). `F` / `shift+F` print what you'd need to rebuild one.
 
 ```
-odin run . -o:speed -- ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align
+./sandtable ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align
 ```
 
 Press `A`, then click a few times along the street.

@@ -1,19 +1,36 @@
 # sandtable
 
-[![tests](https://github.com/go-dockly/sandtable/actions/workflows/tests.yml/badge.svg)](https://github.com/go-dockly/sandtable/actions/workflows/tests.yml)
+[![ci](https://github.com/go-dockly/sandtable/actions/workflows/ci.yml/badge.svg)](https://github.com/go-dockly/sandtable/actions/workflows/ci.yml)
 
-A level editor for [Commandos](https://github.com/algo-boyz/commandos)-style missions, built on real places. It takes a 3D Gaussian Splatting capture (`.spz` / `.ply`, loaded with [ospz](https://github.com/algo-boyz/ospz)) as the world and lets you place ordinary GLB models on it: cars, crates, props. You see everything through the game's own look, the pixel-art pipeline from [pixlsplat](https://github.com/algo-boyz/pixlsplat): a low-resolution supersampled target, palette quantisation, ink outline and a fixed isometric camera. Levels save as small JSON files and export to missions the game plays.
+A level editor for [Commandos](https://github.com/algo-boyz/commandos)-style missions, built on real places. It takes a 3D Gaussian Splatting capture (`.spz` / `.ply`, loaded as [osplat](https://github.com/go-dockly/osplat) does) as the world and lets you place ordinary GLB models on it: cars, crates, props. You see everything through the game's own look, the pixel-art pipeline from [pixlsplat](https://github.com/algo-boyz/pixlsplat): a low-resolution supersampled target, palette quantisation, ink outline and a fixed isometric camera. Levels save as small JSON files and export to missions the game plays.
 
 The capture is the terrain and is never edited; the GLBs are the editable objects. sandtable composes levels; it does not model, sculpt or animate.
 
+On WebGPU, in Odin on `vendor:wgpu`: the device, the window and the drawing are [owgpu](https://github.com/go-dockly/owgpu)'s, the splats [osplat](https://github.com/go-dockly/osplat)'s, the map and its rules commandos'; the look, the editor and the levels are sandtable's. It is our internal tool: neither osplat nor commandos needs it.
+
+## Start
+
+1. [Set up](docs/setup.md) the toolchain and the checkouts beside this one.
+2. Build:
+   ```
+   odin build app -out:sandtable -o:speed -collection:cmd=../commandos
+   ```
+3. Open a capture or a level:
+   ```
+   ./sandtable ../osplat/assets/lizard.spz
+   ./sandtable levels/krakow/level.json
+   ```
+
+Working on it: [docs/development.md](docs/development.md).
+
 ## The workflow
 
-1. **Open a capture.** `odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- ../models/terrain/krakow.spz --world-scale 0.005 --model ../models/car/volkswagen_82.glb --align`. sandtable builds a terrain proxy from the cloud (ground and roof heightmaps) in under a second.
+1. **Open a capture.** `./sandtable ../models/terrain/krakow.spz --world-scale 0.005 --model ../models/car/volkswagen_82.glb --align`. sandtable builds a terrain proxy from the cloud (ground and roof heightmaps) in under a second.
 2. **Place objects.** `A`, then click along the street: each click stamps a car that stands on the ground and tilts to the slope. Click a car to select it, `W` to move it, `,` `.` to turn it, `Delete` to remove it, `ctrl+Z` to undo.
-3. **Save.** `ctrl+S` writes `levels/krakow/level.json`. Reopen it tomorrow with `odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json`.
+3. **Save.** `ctrl+S` writes `levels/krakow/level.json`. Reopen it tomorrow with `./sandtable levels/krakow/level.json`.
 4. **Write the gameplay** (spawn, guards, objective) in `levels/krakow/mission.base.json`, by hand; the Level panel shows the cursor in game coordinates (map metres once the level has a map).
 5. **Export.** `ctrl+E` writes the level's `build/`: `map.json` and `map.bin`, the gameplay map (see *Gameplay map*), which holds everything solid (the capture's buildings, walls and trees, and the cars) at its real height; `mission.json`, your gameplay plus the cars as props, naming the map in `"map"`; and `terrain.*`, the terrain export. The game plays every mission on its map, so a level without a capture (no terrain, no map) does not export.
-6. **Play it.** `cd ../commandos && odin run . -- ../sandtable/levels/krakow/build/mission.json`.
+6. **Play it.** `cd ../commandos && ./commandos ../sandtable/levels/krakow/build/mission.json`.
 
 ## Levels
 
@@ -32,35 +49,7 @@ levels/krakow/
 
 A new capture saves to `levels/<capture name>/level.json`. The mission and map are in git so commandos can load them from the repo; the terrain export, check output and autosave are rebuilt.
 
-## Setup
-
-Sibling checkouts:
-
-```
-dev/
-  commandos/    the game: its gamemap package is built into sandtable
-  ospz/         .spz / .ply loading
-  ozstd/        zstd, used by ospz
-  sandtable/
-```
-
-```
-cd sandtable
-odin run app -out:sandtable -collection:cmd=../commandos -- ../ospz/models/tree.ply
-
-# a capture
-odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align
-
-# a level
-odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json
-
-# bench
-odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json --bench 30
-```
-
-The editor is the `app/` package; `-out:sandtable` because Odin names the program after its folder, and a program called `app` can't sit beside the `app/` folder. `-collection:cmd=../commandos` is needed for every build and for the `scene` and `mapgen` tests: the gameplay map's format, movement and sight are commandos' `gamemap` package, so the editor previews with the game's own code.
-
-Use `-o:speed` for big captures: sorting millions of splats is slow in a debug build.
+## Flags
 
 | Flag | Does |
 |------|------|
@@ -79,6 +68,10 @@ Use `-o:speed` for big captures: sorting millions of splats is slow in a debug b
 | `--max-tilt deg` | steepest tilt, default 20 |
 | `--cell m` | terrain cell in metres; default 0.5, coarser for sparse clouds |
 | `--terrain-export prefix` | write the heightmaps after each terrain build (see *Terrain*) |
+| `--bench seconds` | the speed test (see *Speed test*); `--bench-out file.json` for its stats |
+| `--shot file.png` | one frame as a picture, without a window; `--press C,TAB,ctrl+E` presses these keys first, one a frame |
+| `--check` | the GPU's passes against their references on the CPU; exits 1 if one is off. `--verbose`: every line |
+| `--help` | the flags |
 
 With a level, a capture given as well wins over the level's, and `--model` is what `A` places in an empty level. `F` prints the selected object as these flags (`shift+F`: every object).
 
@@ -159,7 +152,7 @@ Game camera: the 38° Commandos tilt stays fixed. Left-drag or a sideways two-fi
 
 ## Panels
 
-Two windows of collapsible sections, in JetBrains Mono (`app/assets/fonts`, OFL), drawn with microui; drag them by the title, `F1` hides them. While the mouse is on a panel the scene leaves it alone, so a click or a scroll there doesn't place, pick or zoom.
+Two windows of collapsible sections, in JetBrains Mono, drawn with microui; drag them by the title, `F1` hides them. While the mouse is on a panel the scene leaves it alone, so a click or a scroll there doesn't place, pick or zoom.
 
 | Window | Section | Shows, does |
 |--------|---------|-------------|
@@ -239,7 +232,7 @@ To play it (commandos takes the mission as its argument):
 
 ```
 cd ../commandos
-odin run . -- ../sandtable/levels/krakow/build/mission.json
+./commandos ../sandtable/levels/krakow/build/mission.json
 ```
 
 Limits: a region much over 200 × 200 m makes the game's A* slow; the export warns.
@@ -297,7 +290,7 @@ Limits: trees are told apart by their shape and the ground under them, not by co
 The slice's last box: the splat backdrop plus 10 characters at 60 fps on the hardware you target.
 
 ```
-odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json --bench 30
+./sandtable levels/krakow/level.json --bench 30
 ```
 
 The window renders the level uncapped, vsync off, in the game camera, with 10 capsule characters walking gamemap paths while 9 of them check `can_see_body` against the first every frame. The time is split into five phases that each change one thing, so the stats say where a frame goes:
@@ -310,11 +303,9 @@ The window renders the level uncapped, vsync off, in the game camera, with 10 ca
 | `pan (follow)` | the camera follows a running commando | the game's case |
 | `turn` | the camera turns 6° a second | re-sorting as often as it happens |
 
-Each phase gets a second of warm-up that is not recorded; frames are timed with the wall clock, the CPU sort and its upload, the characters' walk and sight, and each path search on their own. A line per phase goes to the console (mean, p50, p95, p99, max ms, sorts and their mean and max ms, the simulation's mean and max ms per frame, path replans and their mean and max ms, whether p95 is within 16.7 ms) and everything to `bench.json` (`--bench-out` for another path). Run it at the window size and `ss` you mean to ship, `-o:speed` always.
+Each phase gets a second of warm-up that is not recorded; frames are timed with the wall clock, the sorts with the GPU's own (projecting the splats and sorting them), the characters' walk and sight and each path search on their own. A line per phase goes to the console (mean, p50, p95, p99, max ms, sorts and their mean and max ms, the simulation's mean and max ms per frame, path replans and their mean and max ms, whether p95 is within 16.7 ms) and everything to `bench.json` (`--bench-out` for another path). Run it at the window size and `ss` you mean to ship, `-o:speed` always, and with the window in front: a hidden one gets no frames.
 
-In the game camera only the splats that reach the view, plus a margin of 30% on each side, are sorted and drawn (`splatsort/`, on every core). A pan does not change an orthographic view's order, so the camera re-sorts only after panning through half that margin, or zooming; turning re-sorts every 1.8°.
-
-## Terrain
+In the game camera only the splats that reach the view, plus a margin of 30% on each side, are sorted and drawn, all on the GPU (osplat's `render/project.odin` and `render/sort.odin`). A pan does not change an orthographic view's order, so the camera re-sorts only after panning through half that margin, zooming 2%, or turning 2.3°; in between the splats are only moved, and a still camera does no work for them (`splat_work` in `app/splat.odin`). The free camera sorts whenever it moves.
 
 ## Terrain
 
@@ -348,52 +339,6 @@ odin run tools/mapgen_check -collection:cmd=../commandos -collection:st=. -- lev
 It prints the classes, ground / floor / surface along five rows, the map's stats and features, and writes `build/check.map.json` (+ `.bin`) and `build/check.ppm`, a picture of the map.
 
 Limits: one height per x/z, so walls are steps between cells and bridges, overhangs and interiors are not represented. Flat roofs wider than 40 m count as ground. The ground under a parked car is only as good as the street splats around it.
-
-## Code
-
-The parts that can be tested without a window are packages without raylib; the rest is the app.
-
-| Package | Holds | Tests |
-|---------|-------|-------|
-| `terrain/` | the terrain proxy: heightmaps from the cloud, height / normal / footprint sampling, ray picking, heightmap export | `odin test terrain` |
-| `editor/` | objects with stable ids, the select / place / move state machine, undo / redo, cursor rays, picking, click-or-drag, terrain snapping | `odin test editor` |
-| `scene/` | the level file (read, write, repair, asset references, relative paths, the map section and its edits, the pixel section) and the Commandos export | `odin test scene -collection:cmd=../commandos` |
-| `artgrid/` | the game camera's art grid: a fixed density, the zoom as a fractional scale, the camera snapped to the grid and the remainder shifted on screen, target sizes in buckets | `odin test artgrid` |
-| `splatsort/` | the splats' back-to-front order on every core, and culling to the game camera's view | `odin test splatsort` |
-| `mapgen/` | the automatic gameplay map from the terrain proxy: alignment, structures to buildings, trees and walls, props, ground; feature ids and retargeting edits | `odin test mapgen -collection:cmd=../commandos` |
-| `../commandos/gamemap/` | the gameplay map itself, shared with the game: format, layered A*, sight, edits | `cd ../commandos && odin test gamemap` |
-| `tools/mapgen_check/` | the gameplay map from a terrain export alone: diagnostics, map files, a picture | `odin run tools/mapgen_check -collection:cmd=../commandos -collection:st=. -- levels/x/build/terrain.terrain.json [levels/x/level.json]` |
-| `tools/commandos_check/` | a town, its map and mission exported as ctrl+E does, through commandos' own loader, collision and A*; and the gameplay map end to end: mapgen, edits, the map files, a mission in map metres, played by commandos | `odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.` |
-
-| App file (`app/`) | Does | From |
-|----------|------|------|
-| `main.odin` | window, input, the frame: splats and objects into one target, then the pixel-art pass | pass order from `pixlsplat/src/main.odin` |
-| `placement.odin` | loaded models, mouse and keyboard editing, drawing, overlay, command line | |
-| `level.odin` | open, save, reload, autosave, missing models, export | |
-| `terrain_view.odin` | terrain build at load, grey-box | |
-| `ui.odin` | microui on raylib: input in, commands out, text in JetBrains Mono; shortcuts buttons can press | `odins-raylib/2D/gui/microui/rlmu` |
-| `panels.odin` | the panels | |
-| `map_view.odin` | the gameplay map: build, map view, the guard's cone, map export | |
-| `model.odin` | GLBs as raylib meshes in the splat pass | pivot, palette & lighting lessons from pixlsplat |
-| `splat.odin` | loading, sorting and the splat shader, with ortho projection and a hard mode | `ospz/viewer/main.odin` |
-| `cameras.odin` | isometric game camera scaled to the cloud; free orbit | `commandos/camera/isometric.odin`, the ospz viewer |
-| `post.odin` | the pixel-art pass | `pixlsplat/src/post.odin`, verbatim |
-| `palette.odin` | k-means palette, plus a hand-picked Commandos colour script | `pixlsplat/src/palette.odin` |
-| `targets.odin` | render targets, and the upscale shader that draws the art at a fractional scale with every art pixel the same size | `pixlsplat/src/view.odin` |
-
-## Tests
-
-```
-odin test terrain     # 10: a synthetic street with a slope, a building with no ground under it, a tree, a car, haze, sky blobs, at Krakow's scale too; export and load_export round trip
-odin test editor      # 16: rays through both cameras, picking, cursor on street and roof, modes, ids, undo / redo, settling
-odin test artgrid     # 5: snapped render + shifted picture land every point where the true view does, the picture covers the window, the grid stays on the world, zoom resizes in buckets
-odin test scene -collection:cmd=../commandos    # 17: level round trip, repairs, paths, the map section, the pixel section and its interpolation, the level list, the export's merge, its map and dropped 2D keys, a spawn on the map's open ground
-odin test mapgen -collection:cmd=../commandos   # 9: a turned synthetic town at Krakow's scale: alignment, buildings, a courtyard, a tree, walls high and low, edits, ids, at 1 and 0.5 m
-(cd ../commandos && odin test gamemap)         # 14: movement, ledges, ladders and roofs, links and abilities, sight by stance, cones, edits, files, speed
-odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   # 29 checks in the game's own code
-```
-
-[CI](.github/workflows/tests.yml) runs them all on every pull request and on `main`, with the latest Odin release and commandos' `main` (go-dockly/commandos, where gamemap lives). The app (`app/`) also needs ospz, ozstd and raylib, and isn't built there.
 
 ## Status
 

@@ -84,7 +84,7 @@ export_to_world :: proc(g: Game, world_scale: f32, frame: Maybe(gamemap.Frame), 
 	return to_world(g, world_scale, game_xy)
 }
 
-// An object's yaw (raylib MatrixRotateY) in the mission's frame.
+// An object's yaw (a turn about +Y) in the mission's frame.
 export_yaw :: proc(frame: Maybe(gamemap.Frame), yaw: f32) -> f32 {
 	if f, has := frame.?; has do return yaw + f.yaw * math.RAD_PER_DEG
 	return yaw
@@ -95,7 +95,7 @@ Export_Object :: struct {
 	id:       u64,
 	asset:    string, // the model's path relative to the mission file; "" none
 	position: [3]f32, // world
-	rotation: [3]f32, // radians, .y is the yaw (raylib MatrixRotateY, counter-clockwise from above)
+	rotation: [3]f32, // radians, .y is the yaw (about +Y, counter-clockwise from above)
 	scale:    [3]f32,
 	up:       [3]f32,
 	size_m:   [3]f32, // the model's own size in metres (bounds), before scale. 0: missing model

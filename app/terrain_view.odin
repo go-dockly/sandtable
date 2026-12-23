@@ -3,7 +3,7 @@ package main
 // Block 5 glue: builds the terrain proxy (terrain/terrain.odin) from the
 // loaded cloud and shows it as a grey-box: the ground as a smooth surface,
 // structures (buildings, walls, trees) as blocks standing on it. The grey-box
-// goes through the same pass as GLB objects (model shader, depth tested
+// goes through the same pass as GLB objects (lit by the same sun, depth tested
 // against the splats, pixel-art post), so it can replace the splats or be
 // seen through them.
 //
@@ -14,8 +14,7 @@ import "core:fmt"
 import "core:math"
 import "core:time"
 
-import rl "vendor:raylib"
-import rlgl "vendor:raylib/rlgl"
+import "../../owgpu/draw"
 
 import "../terrain"
 
@@ -46,7 +45,7 @@ terrain_params :: proc(world_scale, cell_m: f32) -> terrain.Params {
 	return p
 }
 
-world_terrain_build :: proc(wt: ^World_Terrain, v: Splat_View, world_scale: f32, shader: rl.Shader) {
+world_terrain_build :: proc(d: ^Draw, wt: ^World_Terrain, v: Splat_View, world_scale: f32) {
 	terrain.destroy(&wt.t)
 	greybox_unload(&wt.box)
 	wt.ok = false
@@ -61,7 +60,7 @@ world_terrain_build :: proc(wt: ^World_Terrain, v: Splat_View, world_scale: f32,
 		return
 	}
 	wt.t, wt.ok = t, true
-	wt.box = greybox_build(t, shader)
+	wt.box = greybox_build(d, t)
 
 	s := t.stats
 	fmt.printf(
@@ -110,12 +109,11 @@ GREYBOX_NO_DATA   :: [4]u8{112, 112, 108, 255}
 GREYBOX_STRUCTURE :: [4]u8{210, 208, 200, 255}
 
 Greybox :: struct {
-	mesh:     rl.Mesh,
-	material: rl.Material,
-	ok:       bool,
+	mesh: draw.Solid_Mesh,
+	ok:   bool,
 }
 
-greybox_build :: proc(t: terrain.Terrain, shader: rl.Shader) -> (g: Greybox) {
+greybox_build :: proc(d: ^Draw, t: terrain.Terrain) -> (g: Greybox) {
 	if !terrain.valid(t) do return
 
 	// coarsen
@@ -172,39 +170,20 @@ greybox_build :: proc(t: terrain.Terrain, shader: rl.Shader) -> (g: Greybox) {
 		}
 	}
 
-	// count triangles: 2 per cell of ground, 2 per structure top, 2 per wall
-	tris := 0
-	for z in 0 ..< h {
-		for x in 0 ..< w {
-			b := z * w + x
-			tris += 2
-			if !solid[b] do continue
-			tris += 2
-			tris += 2 * 4
-		}
-	}
+	verts := make([dynamic]draw.Solid_Vertex, 0, w * h * 6)
+	defer delete(verts)
 
-	verts := ([^]f32)(rl.MemAlloc(u32(tris * 3 * 3 * size_of(f32))))
-	norms := ([^]f32)(rl.MemAlloc(u32(tris * 3 * 3 * size_of(f32))))
-	uvs := ([^]f32)(rl.MemAlloc(u32(tris * 3 * 2 * size_of(f32))))
-	cols := ([^]u8)(rl.MemAlloc(u32(tris * 3 * 4)))
-	nv := 0
-
-	vert :: proc(verts, norms: [^]f32, cols: [^]u8, nv: ^int, p, n: [3]f32, c: [4]u8) {
-		i := nv^
-		verts[i * 3 + 0], verts[i * 3 + 1], verts[i * 3 + 2] = p.x, p.y, p.z
-		norms[i * 3 + 0], norms[i * 3 + 1], norms[i * 3 + 2] = n.x, n.y, n.z
-		cols[i * 4 + 0], cols[i * 4 + 1], cols[i * 4 + 2], cols[i * 4 + 3] = c[0], c[1], c[2], c[3]
-		nv^ = i + 1
+	vert :: proc(verts: ^[dynamic]draw.Solid_Vertex, p, n: [3]f32, c: [4]u8) {
+		append(verts, draw.Solid_Vertex{pos = p, normal = n, colour = c})
 	}
 	// a quad a b c d, counter-clockwise seen from where n points
-	quad :: proc(verts, norms: [^]f32, cols: [^]u8, nv: ^int, a, b, c, d: [3]f32, n: [3]f32, col: [4]u8) {
-		vert(verts, norms, cols, nv, a, n, col)
-		vert(verts, norms, cols, nv, b, n, col)
-		vert(verts, norms, cols, nv, c, n, col)
-		vert(verts, norms, cols, nv, a, n, col)
-		vert(verts, norms, cols, nv, c, n, col)
-		vert(verts, norms, cols, nv, d, n, col)
+	quad :: proc(verts: ^[dynamic]draw.Solid_Vertex, a, b, c, d: [3]f32, n: [3]f32, col: [4]u8) {
+		vert(verts, a, n, col)
+		vert(verts, b, n, col)
+		vert(verts, c, n, col)
+		vert(verts, a, n, col)
+		vert(verts, c, n, col)
+		vert(verts, d, n, col)
 	}
 	face_normal :: proc(a, b, c: [3]f32) -> [3]f32 {
 		n := cross3(b - a, c - a)
@@ -225,17 +204,17 @@ greybox_build :: proc(t: terrain.Terrain, shader: rl.Shader) -> (g: Greybox) {
 			gc := GREYBOX_GROUND if data[b] else GREYBOX_NO_DATA
 			// +Y up, x right, z towards the viewer: p00 p01 p11 is counter-clockwise from above
 			n0 := face_normal(p00, p01, p11)
-			vert(verts, norms, cols, &nv, p00, n0, gc)
-			vert(verts, norms, cols, &nv, p01, n0, gc)
-			vert(verts, norms, cols, &nv, p11, n0, gc)
+			vert(&verts, p00, n0, gc)
+			vert(&verts, p01, n0, gc)
+			vert(&verts, p11, n0, gc)
 			n1 := face_normal(p00, p11, p10)
-			vert(verts, norms, cols, &nv, p00, n1, gc)
-			vert(verts, norms, cols, &nv, p11, n1, gc)
-			vert(verts, norms, cols, &nv, p10, n1, gc)
+			vert(&verts, p00, n1, gc)
+			vert(&verts, p11, n1, gc)
+			vert(&verts, p10, n1, gc)
 
 			if !solid[b] do continue
 			y := top[b]
-			quad(verts, norms, cols, &nv, {x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0}, {0, 1, 0}, GREYBOX_STRUCTURE)
+			quad(&verts, {x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0}, {0, 1, 0}, GREYBOX_STRUCTURE)
 
 			// walls: down to the neighbour's top, or to this cell's lowest
 			// ground corner at the edge of the grid
@@ -247,49 +226,33 @@ greybox_build :: proc(t: terrain.Terrain, shader: rl.Shader) -> (g: Greybox) {
 			wall := GREYBOX_STRUCTURE
 			wall.rgb = wall.rgb / 10 * 9 // the shader lights them; keep the tops readable
 			if yb := below(top, solid, w, h, x - 1, z, floor); yb < y {
-				quad(verts, norms, cols, &nv, {x0, yb, z0}, {x0, yb, z1}, {x0, y, z1}, {x0, y, z0}, {-1, 0, 0}, wall)
+				quad(&verts, {x0, yb, z0}, {x0, yb, z1}, {x0, y, z1}, {x0, y, z0}, {-1, 0, 0}, wall)
 			}
 			if yb := below(top, solid, w, h, x + 1, z, floor); yb < y {
-				quad(verts, norms, cols, &nv, {x1, yb, z1}, {x1, yb, z0}, {x1, y, z0}, {x1, y, z1}, {1, 0, 0}, wall)
+				quad(&verts, {x1, yb, z1}, {x1, yb, z0}, {x1, y, z0}, {x1, y, z1}, {1, 0, 0}, wall)
 			}
 			if yb := below(top, solid, w, h, x, z - 1, floor); yb < y {
-				quad(verts, norms, cols, &nv, {x1, yb, z0}, {x0, yb, z0}, {x0, y, z0}, {x1, y, z0}, {0, 0, -1}, wall)
+				quad(&verts, {x1, yb, z0}, {x0, yb, z0}, {x0, y, z0}, {x1, y, z0}, {0, 0, -1}, wall)
 			}
 			if yb := below(top, solid, w, h, x, z + 1, floor); yb < y {
-				quad(verts, norms, cols, &nv, {x0, yb, z1}, {x1, yb, z1}, {x1, y, z1}, {x0, y, z1}, {0, 0, 1}, wall)
+				quad(&verts, {x0, yb, z1}, {x1, yb, z1}, {x1, y, z1}, {x0, y, z1}, {0, 0, 1}, wall)
 			}
 		}
 	}
-	for i in 0 ..< nv * 2 do uvs[i] = 0
-
-	g.mesh.vertexCount = i32(nv)
-	g.mesh.triangleCount = i32(nv / 3)
-	g.mesh.vertices = verts
-	g.mesh.normals = norms
-	g.mesh.texcoords = uvs
-	g.mesh.colors = cols
-	rl.UploadMesh(&g.mesh, false)
-	g.material = rl.LoadMaterialDefault()
-	g.material.shader = shader
+	g.mesh = draw.solid_mesh(d.g, verts[:])
 	g.ok = true
 	return
 }
 
 greybox_unload :: proc(g: ^Greybox) {
-	if !g.ok do return
-	rl.UnloadMesh(g.mesh)
-	g.material.shader = {} // shared with the GLB objects, not ours to unload
-	rl.UnloadMaterial(g.material)
+	draw.solid_mesh_free(&g.mesh)
 	g^ = {}
 }
 
 // Same place in the frame as model_draw: before the splats, depth written.
-greybox_draw :: proc(g: Greybox) {
+greybox_draw :: proc(d: ^Draw, g: Greybox, view_proj: Mat4) {
 	if !g.ok do return
-	rlgl.EnableDepthTest()
-	rlgl.EnableDepthMask()
-	rl.DrawMesh(g.mesh, g.material, rl.Matrix(1))
-	rlgl.DrawRenderBatchActive()
+	draw.solid_add(&d.solid, g.mesh, view_proj, 1, light = SUN)
 }
 
 cross3 :: proc(a, b: [3]f32) -> [3]f32 {

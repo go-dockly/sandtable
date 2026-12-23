@@ -3,7 +3,7 @@ package main
 // The speed test of the map spec's first slice: the splat backdrop plus 10
 // characters, at 60 fps on the hardware you target.
 //
-//   odin run app -out:sandtable -o:speed -collection:cmd=../commandos -- levels/krakow/level.json --bench 30
+//   ./sandtable levels/krakow/level.json --bench 30
 //
 // The window renders the level as the game would, uncapped and without
 // vsync, with 10 characters walking the gameplay map (9 of them checking
@@ -20,8 +20,9 @@ package main
 //
 // The camera ignores the mouse and keys while it runs. Every phase starts
 // with a second of warm-up that is not recorded. Frames are timed with the
-// wall clock; the CPU sort, the characters' walk and sight (sim) and each
-// path search (replan) on their own, so a hitch can be put on one of them. The stats go
+// wall clock; the sorts on the GPU's (projecting the splats and sorting them),
+// the characters' walk and sight (sim) and each path search (replan) on their
+// own, so a hitch can be put on one of them. The stats go
 // to the console and to `--bench-out` (default bench.json); then the window
 // closes.
 
@@ -32,9 +33,10 @@ import "core:os"
 import "core:slice"
 import "core:time"
 
-import rl "vendor:raylib"
-
 import "cmd:gamemap"
+import "../../owgpu/gpu"
+import "../../owgpu/draw"
+import "../../owgpu/window"
 
 BENCH_CHARACTERS :: 10
 BENCH_WARMUP     :: f64(1)    // seconds per phase, not recorded
@@ -83,7 +85,7 @@ Bench_Stats :: struct {
 	over_budget: f64    `json:"overBudget"`, // share of frames over 16.7 ms
 	passes:      bool   `json:"passes60"`,   // p95 within 16.7 ms
 	sorts:       int    `json:"sorts"`,
-	sort_ms:     f64    `json:"sortMs"`,     // mean CPU time of one sort and its upload
+	sort_ms:     f64    `json:"sortMs"`,     // mean GPU time of one sort and the projection before it; 0 if the GPU does not say
 	sort_max_ms: f64    `json:"sortMaxMs"`,
 	sim_ms:      f64    `json:"simMs"`,      // mean per frame: walking, sight, replans
 	sim_max_ms:  f64    `json:"simMaxMs"`,
@@ -103,7 +105,8 @@ Bench :: struct {
 	phase_start: time.Tick,
 	last:       time.Tick,
 	frames_ms:  [dynamic]f64,
-	sorts_ms:   [dynamic]f64,
+	sorts:      int, // in the phase, past its warm-up
+	drawn:      u32, // splats to draw in a phase that draws a share of them; 0: all
 	sims_ms:    [dynamic]f64,
 	replans_ms: [dynamic]f64,
 	results:    [dynamic]Bench_Stats,
@@ -196,21 +199,34 @@ bench_ss :: proc(b: ^Bench) -> int {
 	return ph.ss if ph.ss > 0 else b.ss_set
 }
 
-// How many splats the current phase draws of those sorted.
-bench_visible :: proc(b: ^Bench, visible: int) -> int {
-	return int(f32(visible) * BENCH_PHASES[b.phase].fraction)
+// How many of the sorted splats the current phase draws, 0 for all of them.
+// The GPU has the count, so it is asked once a phase, in the warm-up: before
+// splats_encode, which may start the count again.
+bench_first :: proc(b: ^Bench, d: ^Draw, v: ^Splat_View) -> u32 {
+	share := BENCH_PHASES[b.phase].fraction
+	if !b.ok || share >= 1 || !v.sorted.valid do return 0
+	if b.drawn == 0 {
+		args: [4]u32 // the draw's arguments: vertices, instances
+		if gpu.read_rows(d.g, v.project.args, args[:]) do b.drawn = max(u32(f32(args[1]) * share), 1)
+	}
+	return b.drawn
 }
 
-// Called after a sort and its upload, with the time they took.
-bench_sorted :: proc(b: ^Bench, ms: f64) {
-	if !b.ok do return
-	if time.duration_seconds(time.tick_since(b.phase_start)) > BENCH_WARMUP do append(&b.sorts_ms, ms)
+// The phase GPU times are kept under, -1 while warming up.
+bench_tag :: proc(b: ^Bench) -> int {
+	if !b.ok || time.duration_seconds(time.tick_since(b.phase_start)) <= BENCH_WARMUP do return -1
+	return b.phase
+}
+
+// Called after the frame's splats were seen to.
+bench_sorted :: proc(b: ^Bench, work: Splat_Work) {
+	if work == .Sort && bench_tag(b) >= 0 do b.sorts += 1
 }
 
 // One frame, at its start: records the last frame's wall-clock time, moves
 // the camera as the phase wants, walks the characters and checks their
 // sight. true when the test is over.
-bench_frame :: proc(b: ^Bench, wm: ^World_Map, iso: ^Iso, world_scale: f32) -> bool {
+bench_frame :: proc(b: ^Bench, d: ^Draw, wm: ^World_Map, iso: ^Iso, world_scale: f32) -> bool {
 	if !b.ok do return true
 	now := time.tick_now()
 	dt := time.duration_seconds(time.tick_diff(b.last, now))
@@ -219,7 +235,7 @@ bench_frame :: proc(b: ^Bench, wm: ^World_Map, iso: ^Iso, world_scale: f32) -> b
 	record := in_phase > BENCH_WARMUP
 	if record do append(&b.frames_ms, dt * 1000)
 	if in_phase >= BENCH_WARMUP + bench_phase_seconds(b) {
-		bench_close_phase(b)
+		bench_close_phase(b, d)
 		b.phase += 1
 		if b.phase >= len(BENCH_PHASES) do return true
 		b.phase_start = now
@@ -272,9 +288,10 @@ bench_frame :: proc(b: ^Bench, wm: ^World_Map, iso: ^Iso, world_scale: f32) -> b
 }
 
 @(private = "file")
-bench_close_phase :: proc(b: ^Bench) {
+bench_close_phase :: proc(b: ^Bench, d: ^Draw) {
 	ph := BENCH_PHASES[b.phase]
 	st := Bench_Stats{name = ph.name, ss = bench_ss(b), splats = int(f32(b.splats) * ph.fraction)}
+	if b.drawn > 0 do st.splats = int(b.drawn)
 	ms := b.frames_ms[:]
 	if len(ms) > 0 {
 		sorted := slice.clone(ms, context.temp_allocator)
@@ -301,14 +318,23 @@ bench_close_phase :: proc(b: ^Bench) {
 		}
 		return mean / f64(len(v)), top
 	}
-	st.sorts = len(b.sorts_ms)
-	st.sort_ms, st.sort_max_ms = mean_max(b.sorts_ms[:])
+	// a frame's times come together, in the order of its passes
+	sorts_ms := make([dynamic]f64, context.temp_allocator)
+	project: f64
+	for t in d.timer.tagged do if t.tag == b.phase {
+		#partial switch t.which {
+		case .Project: project = t.ms
+		case .Sort:    append(&sorts_ms, project + t.ms)
+		}
+	}
+	st.sorts = b.sorts
+	st.sort_ms, st.sort_max_ms = mean_max(sorts_ms[:])
 	st.sim_ms, st.sim_max_ms = mean_max(b.sims_ms[:])
 	st.replans = len(b.replans_ms)
 	st.replan_ms, st.replan_max_ms = mean_max(b.replans_ms[:])
 	append(&b.results, st)
 	clear(&b.frames_ms)
-	clear(&b.sorts_ms)
+	b.sorts, b.drawn = 0, 0
 	clear(&b.sims_ms)
 	clear(&b.replans_ms)
 	fmt.printfln("bench: %-18s %5d frames  mean %6.2f ms (%3.0f fps)  p50 %6.2f  p95 %6.2f  p99 %6.2f  max %7.2f  | %4d sorts of %6.2f ms (max %.2f) | sim %.2f ms (max %.2f), %d replans of %.2f ms (max %.2f) | %s",
@@ -317,15 +343,15 @@ bench_close_phase :: proc(b: ^Bench) {
 		"60 fps holds" if st.passes else "under 60 fps")
 }
 
-bench_draw :: proc(b: ^Bench, wm: ^World_Map) {
+bench_draw :: proc(d: ^Draw, b: ^Bench, wm: ^World_Map) {
 	if !b.ok do return
 	f := wm.m.frame
 	r := 0.3 * f.world_scale
 	for c, i in b.characters {
 		foot := gamemap.map_to_world(f, c.pos + {0, 0, 0.3})
 		head := gamemap.map_to_world(f, c.pos + {0, 0, 1.5})
-		col := rl.Color{60, 90, 200, 255} if i == 0 else rl.Color{200, 60, 50, 255}
-		rl.DrawCapsule(foot, head, r, 6, 4, col)
+		col := [4]u8{60, 90, 200, 255} if i == 0 else [4]u8{200, 60, 50, 255}
+		draw.shape_capsule(&d.solid, foot, head, r, col, rings = 2, sides = 6)
 	}
 }
 
@@ -346,7 +372,7 @@ bench_report :: proc(b: ^Bench, wm: ^World_Map) {
 		return
 	}
 	r := Bench_Report{
-		window       = {rl.GetScreenWidth(), rl.GetScreenHeight()},
+		window       = {i32(window.size().x), i32(window.size().y)},
 		art          = b.art,
 		splats       = b.splats,
 		characters   = BENCH_CHARACTERS,
@@ -367,7 +393,6 @@ bench_report :: proc(b: ^Bench, wm: ^World_Map) {
 bench_destroy :: proc(b: ^Bench) {
 	for &c in b.characters do delete(c.path)
 	delete(b.frames_ms)
-	delete(b.sorts_ms)
 	delete(b.sims_ms)
 	delete(b.replans_ms)
 	delete(b.results)

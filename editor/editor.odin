@@ -1,11 +1,11 @@
 package editor
 
-// Block 2: placement interaction, without raylib, so it can be tested
+// Block 2: placement interaction, without a window, so it can be tested
 // (`odin test editor`) like the terrain proxy.
 //
 // The level is a list of instances. Each one references a model asset by
-// index (the assets themselves live in the main package: they are raylib
-// meshes) and has its own transform and snap settings. Ids are stable: they
+// index (the assets themselves live in the main package: they are on
+// the GPU) and has its own transform and snap settings. Ids are stable: they
 // start at 1, are never reused while the editor lives, and 0 means "none".
 //
 // Placement is a small state machine rather than ad-hoc mouse checks:

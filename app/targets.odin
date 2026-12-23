@@ -1,15 +1,15 @@
 package main
 
-// Art grid and render targets. From pixlsplat/src/view.odin (Targets).
+// The game camera's art grid, as the level and its keys set it.
 //
 // The game camera keeps a fixed number of art pixels per world unit
 // (artgrid/): the wheel zooms smoothly and an art pixel covers a fraction of
 // screen pixels, its size running between the level's two ends (its "pixel"
-// section, scene/pixel.odin; tuned with the keys in pixel_keys). The art is drawn with UPSCALE_FS so every
-// art pixel is the same size on screen at any fraction. The free camera keeps
-// whole PIXEL_SIZE_FREE pixels.
+// section, scene/pixel.odin; tuned with the keys in pixel_keys). The art is
+// drawn with pixelart/upscale.odin so every art pixel is the same size on
+// screen at any fraction. The free camera keeps whole PIXEL_SIZE_FREE pixels.
 
-import rl "vendor:raylib"
+import "../../owgpu/window"
 
 import "../scene"
 
@@ -54,8 +54,8 @@ pixel_keys :: proc(ui: ^Ui, lv: ^Level_State, tune: ^Pixel_Tune, iso: Iso, world
 		level_say(lv, false, "pixel tuning %s", "on: zoom anywhere, -/= pixel size, 9 / 0 store an end" if tune.on else "off")
 	}
 	if tune.on {
-		if rl.IsKeyPressed(.MINUS) || rl.IsKeyPressed(.KP_SUBTRACT) do tune.scale /= PIXEL_STEP
-		if rl.IsKeyPressed(.EQUAL) || rl.IsKeyPressed(.KP_ADD) do tune.scale *= PIXEL_STEP
+		if window.pressed(.MINUS) || window.pressed(.KP_SUBTRACT) do tune.scale /= PIXEL_STEP
+		if window.pressed(.EQUAL) || window.pressed(.KP_ADD) do tune.scale *= PIXEL_STEP
 		lim := scene.PIXEL_ROWS_LIMITS
 		tune.scale = clamp(tune.scale, win_h / lim[1], win_h / lim[0])
 	}
@@ -71,72 +71,3 @@ pixel_keys :: proc(ui: ^Ui, lv: ^Level_State, tune: ^Pixel_Tune, iso: Iso, world
 		p.out.view, win_h / p.out.rows, p.in_.view, win_h / p.in_.rows)
 }
 
-// Draws the art at a fractional scale with every art pixel the same size:
-// nearest inside a pixel, a one-screen-pixel blend across its edges (the
-// texture is filtered bilinear for that). At a whole scale it is nearest.
-UPSCALE_FS :: `#version 330
-in vec2 fragTexCoord;
-in vec4 fragColor;
-uniform sampler2D texture0;
-uniform vec4 colDiffuse;
-uniform vec2 texSize;
-out vec4 finalColor;
-void main() {
-	vec2 pix = fragTexCoord * texSize;
-	vec2 seam = floor(pix + 0.5);
-	vec2 per_screen = max(fwidth(pix), vec2(1e-5)); // texels per screen pixel
-	pix = seam + clamp((pix - seam) / per_screen, -0.5, 0.5);
-	finalColor = texture(texture0, pix / texSize) * colDiffuse * fragColor;
-}
-`
-
-Upscale :: struct {
-	shader:   rl.Shader,
-	loc_size: i32,
-}
-
-upscale_init :: proc(u: ^Upscale) {
-	u.shader = rl.LoadShaderFromMemory(nil, UPSCALE_FS)
-	u.loc_size = rl.GetShaderLocation(u.shader, "texSize")
-}
-
-upscale_destroy :: proc(u: ^Upscale) {
-	rl.UnloadShader(u.shader)
-}
-
-// The art target at dst (screen pixels), right side up.
-upscale_draw :: proc(u: ^Upscale, art: rl.Texture2D, w, h: i32, dst: rl.Rectangle) {
-	size := [2]f32{f32(w), f32(h)}
-	rl.BeginShaderMode(u.shader)
-	rl.SetShaderValue(u.shader, u.loc_size, &size[0], .VEC2)
-	src := rl.Rectangle{0, 0, f32(w), -f32(h)} // render textures are upside down
-	rl.DrawTexturePro(art, src, dst, {0, 0}, 0, rl.WHITE)
-	rl.EndShaderMode()
-}
-
-// scene: the splat pass at 1x and 2x the art resolution (index = ss, [0] unused)
-// art:   the art-resolution target the post pass resolves into
-Targets :: struct {
-	scene: [3]rl.RenderTexture2D,
-	art:   rl.RenderTexture2D,
-	w, h:  i32,
-}
-
-targets_destroy :: proc(t: ^Targets) {
-	if t.w == 0 do return
-	for k in 1 ..= 2 do rl.UnloadRenderTexture(t.scene[k])
-	rl.UnloadRenderTexture(t.art)
-	t.w, t.h = 0, 0
-}
-
-targets_resize :: proc(t: ^Targets, w, h: i32) {
-	if t.w == w && t.h == h do return
-	targets_destroy(t)
-	for k in 1 ..= 2 {
-		t.scene[k] = rl.LoadRenderTexture(w * i32(k), h * i32(k))
-		rl.SetTextureFilter(t.scene[k].texture, .POINT)
-	}
-	t.art = rl.LoadRenderTexture(w, h)
-	rl.SetTextureFilter(t.art.texture, .BILINEAR) // for UPSCALE_FS
-	t.w, t.h = w, h
-}

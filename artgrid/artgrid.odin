@@ -13,7 +13,7 @@ package artgrid
 //     pixels (no re-sampling, no crawling dither); the remainder moves the
 //     finished picture on screen, in screen pixels, so the pan stays smooth
 //   - the picture is drawn with an even-pixel upscale (every art pixel the
-//     same size on screen; see the main package's UPSCALE_FS), not nearest
+//     same size on screen; see pixelart/upscale.odin), not nearest
 //     neighbour, which at 4.37x makes columns 4 and 5 pixels wide
 //
 // The render target is the window plus a pixel each side, rounded up to
@@ -22,7 +22,7 @@ package artgrid
 //
 // Turning the camera changes the view plane, so a turn still re-samples.
 //
-// No raylib in here: odin test artgrid.
+// No window in here: odin test artgrid.
 
 import "core:math"
 

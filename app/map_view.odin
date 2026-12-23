@@ -18,10 +18,9 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 
-import rl "vendor:raylib"
-import rlgl "vendor:raylib/rlgl"
-
 import "cmd:gamemap"
+import "../../owgpu/draw"
+
 import "../mapgen"
 import "../scene"
 
@@ -64,7 +63,7 @@ level_set_map :: proc(lv: ^Level_State, s: Maybe(scene.Map_Section)) {
 
 // Builds the automatic map from the terrain and the objects and applies the
 // level's edits. Reports what the edits could not do on stderr.
-world_map_build :: proc(wm: ^World_Map, lv: ^Level_State, p: ^Placement, wt: World_Terrain, shader: rl.Shader) -> bool {
+world_map_build :: proc(d: ^Draw, wm: ^World_Map, lv: ^Level_State, p: ^Placement, wt: World_Terrain) -> bool {
 	world_map_destroy(wm)
 	if !wt.ok do return false
 	g, ok := level_game(lv, p, wt)
@@ -94,7 +93,7 @@ world_map_build :: proc(wm: ^World_Map, lv: ^Level_State, p: ^Placement, wt: Wor
 	for mv in moved do fmt.printfln("map: edit %s: %s not found, using %s nearby", mv.edit, mv.from, mv.to)
 	for pr in problems do fmt.eprintfln("map: edit %s: %s", pr.edit, pr.message)
 	wm.edits, wm.problems, wm.moved = len(sec.edits), len(problems), len(moved)
-	wm.box = map_mesh_build(&wm.m, shader)
+	wm.box = map_mesh_build(d, &wm.m)
 	wm.cone = make([]bool, wm.m.w * wm.m.h)
 	wm.ok = true
 	s := wm.stats
@@ -142,7 +141,7 @@ MAP_CONE   :: [4]u8{220, 70, 60, 255}
 
 // The map as one mesh, in world space: each floor a quad at its height, each
 // solid span a box (tops, the sides that show, the undersides of canopies).
-map_mesh_build :: proc(m: ^gamemap.Map, shader: rl.Shader) -> (g: Greybox) {
+map_mesh_build :: proc(dr: ^Draw, m: ^gamemap.Map) -> (g: Greybox) {
 	verts := make([dynamic][3]f32, context.temp_allocator)
 	cols := make([dynamic][4]u8, context.temp_allocator)
 	f := m.frame
@@ -213,35 +212,16 @@ map_mesh_build :: proc(m: ^gamemap.Map, shader: rl.Shader) -> (g: Greybox) {
 		}
 	}
 
-	n := len(verts)
-	if n == 0 do return
-	vbuf := ([^]f32)(rl.MemAlloc(u32(n * 3 * size_of(f32))))
-	nbuf := ([^]f32)(rl.MemAlloc(u32(n * 3 * size_of(f32))))
-	tbuf := ([^]f32)(rl.MemAlloc(u32(n * 2 * size_of(f32))))
-	cbuf := ([^]u8)(rl.MemAlloc(u32(n * 4)))
-	for k := 0; k + 2 < n; k += 3 {
+	if len(verts) == 0 do return
+	out := make([]draw.Solid_Vertex, len(verts), context.temp_allocator)
+	for k := 0; k + 2 < len(verts); k += 3 {
 		a, b, c := verts[k], verts[k + 1], verts[k + 2]
 		nn := cross3(b - a, c - a)
 		ln := math.sqrt(nn.x * nn.x + nn.y * nn.y + nn.z * nn.z)
 		nn = nn / ln if ln > 1e-20 else {0, 1, 0}
-		for j in 0 ..< 3 {
-			v := verts[k + j]
-			vbuf[(k + j) * 3 + 0], vbuf[(k + j) * 3 + 1], vbuf[(k + j) * 3 + 2] = v.x, v.y, v.z
-			nbuf[(k + j) * 3 + 0], nbuf[(k + j) * 3 + 1], nbuf[(k + j) * 3 + 2] = nn.x, nn.y, nn.z
-			col := cols[k + j]
-			cbuf[(k + j) * 4 + 0], cbuf[(k + j) * 4 + 1], cbuf[(k + j) * 4 + 2], cbuf[(k + j) * 4 + 3] = col[0], col[1], col[2], col[3]
-		}
+		for j in k ..< k + 3 do out[j] = {pos = verts[j], normal = nn, colour = cols[j]}
 	}
-	for i in 0 ..< n * 2 do tbuf[i] = 0
-	g.mesh.vertexCount = i32(n)
-	g.mesh.triangleCount = i32(n / 3)
-	g.mesh.vertices = vbuf
-	g.mesh.normals = nbuf
-	g.mesh.texcoords = tbuf
-	g.mesh.colors = cbuf
-	rl.UploadMesh(&g.mesh, false)
-	g.material = rl.LoadMaterialDefault()
-	g.material.shader = shader
+	g.mesh = draw.solid_mesh(dr.g, out)
 	g.ok = true
 	return
 }
@@ -272,15 +252,13 @@ world_map_guard :: proc(wm: ^World_Map, cursor: [3]f32, cursor_ok: bool, forward
 	wm.cone_ok = true
 }
 
-world_map_draw :: proc(wm: ^World_Map) {
+world_map_draw :: proc(d: ^Draw, wm: ^World_Map, view_proj: Mat4) {
 	if !wm.ok do return
-	greybox_draw(wm.box)
+	greybox_draw(d, wm.box, view_proj)
 	if !wm.cone_ok do return
 	m := &wm.m
 	f := m.frame
-	c := rl.Color{MAP_CONE[0], MAP_CONE[1], MAP_CONE[2], MAP_CONE[3]}
 	lift := f32(0.05)
-	rlgl.DisableBackfaceCulling()
 	for y in 0 ..< m.h {
 		for x in 0 ..< m.w {
 			if !wm.cone[y * m.w + x] do continue
@@ -289,19 +267,13 @@ world_map_draw :: proc(wm: ^World_Map) {
 			h, _ := gamemap.height(m, {floors[len(floors) - 1], i32(x), i32(y)})
 			x0, y0 := f32(x) * m.cell, f32(y) * m.cell
 			x1, y1 := x0 + m.cell, y0 + m.cell
-			a := gamemap.map_to_world(f, {x0, y0, h + lift})
-			b := gamemap.map_to_world(f, {x1, y0, h + lift})
-			cc := gamemap.map_to_world(f, {x1, y1, h + lift})
-			d := gamemap.map_to_world(f, {x0, y1, h + lift})
-			rl.DrawTriangle3D(a, cc, b, c)
-			rl.DrawTriangle3D(a, d, cc, c)
+			draw.shape_quad(&d.solid,
+				gamemap.map_to_world(f, {x0, y0, h + lift}), gamemap.map_to_world(f, {x0, y1, h + lift}),
+				gamemap.map_to_world(f, {x1, y1, h + lift}), gamemap.map_to_world(f, {x1, y0, h + lift}), MAP_CONE)
 		}
 	}
 	// the guard: a post 1.7 m tall
 	g0 := gamemap.map_to_world(f, wm.guard)
 	g1 := gamemap.map_to_world(f, wm.guard + {0, 0, gamemap.EYE[.Standing]})
-	rl.DrawCylinderEx(g0, g1, 0.3 * f.world_scale, 0.3 * f.world_scale, 8, {240, 220, 60, 255})
-	rlgl.DrawRenderBatchActive()
-	rlgl.EnableBackfaceCulling()
+	draw.shape_cylinder(&d.solid, g0, g1, 0.3 * f.world_scale, 8, {240, 220, 60, 255})
 }
-

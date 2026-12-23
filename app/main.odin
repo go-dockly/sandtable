@@ -1,19 +1,16 @@
 package main
 
 // sandtable: real 3DGS captures through a pixel-art pipeline, Commandos style.
+// On WebGPU, with owgpu's device and window and osplat's splat passes (docs/setup.md).
 //
-//   dev/
-//     ospz/
-//     sandtable/    <- this directory
-//
-//   cd sandtable
-//   odin run app -out:sandtable -collection:cmd=../commandos -- ../ospz/models/tree.ply
-//   odin run app -out:sandtable -collection:cmd=../commandos -- ../ospz/models/krakow.spz --model assets/models/car/volkswagen_typ-82.glb
+//   ./sandtable ../osplat/assets/lizard.spz
+//   ./sandtable levels/krakow/level.json
 //
 // Pass 1 draws the splat cloud into an off-screen target at ss x the art
 // resolution (premultiplied RGBA, transparent where nothing was drawn).
-// Pass 2 (post.odin, from pixlsplat) resolves it to palette-snapped, outlined
-// pixel art at the art resolution. The result is scaled up with nearest-neighbour.
+// Pass 2 (pixelart/post.odin, from pixlsplat) resolves it to palette-snapped,
+// outlined pixel art at the art resolution. The result is scaled up over the
+// window (pixelart/upscale.odin).
 //
 // GLB objects (model.odin, placement.odin) are drawn into the pass 1 target
 // before the splats, with the same view & projection, so they are depth tested
@@ -30,19 +27,23 @@ import "core:fmt"
 import "core:math/linalg"
 import "core:os"
 import "core:strings"
-import "core:time"
 
-import rl "vendor:raylib"
-import rlgl "vendor:raylib/rlgl"
+import "../../osplat/check"
+import "../../osplat/cpu"
+import "../../owgpu/gpu"
+import "../../owgpu/draw"
+import "../../osplat/render"
+import "../../owgpu/window"
 
-import "../editor"
-import "../scene"
 import "../artgrid"
-import "../splatsort"
+import "../editor"
+import "../glb"
+import "../pixelart"
+import "../scene"
 
 BACKGROUND :: [4]u8{16, 14, 20, 255}
 
-frame_views :: proc(free_cam: ^rl.Camera3D, iso: ^Iso, v: Splat_View) {
+frame_views :: proc(free_cam: ^Camera, iso: ^Iso, v: Splat_View) {
 	frame_camera(free_cam, v)
 	iso_frame(iso, v.center, v.extent)
 }
@@ -50,60 +51,43 @@ frame_views :: proc(free_cam: ^rl.Camera3D, iso: ^Iso, v: Splat_View) {
 // Share of the extracted palette's samples that come from the GLB object.
 MODEL_PALETTE_SHARE :: f32(0.12)
 
-apply_palette :: proc(post: ^Post, mode: Palette_Mode, v: Splat_View, model_colors: [][4]u8 = nil) {
+apply_palette :: proc(post: ^pixelart.Post, mode: pixelart.Palette_Mode, v: Splat_View, model_colors: [][4]u8 = nil) {
 	cols := v.colors
 	mixed := mix_palette_colors(v.colors, model_colors, MODEL_PALETTE_SHARE)
 	defer delete(mixed)
 	if mixed != nil do cols = mixed
-	pal := build_palette(mode, cols, BACKGROUND)
+	pal := pixelart.build_palette(mode, cols, BACKGROUND)
 	defer delete(pal)
-	post_set_palette(post, pal[:], nil, BACKGROUND)
+	post.palette = pixelart.palette_of(pal[:], nil, BACKGROUND)
 }
 
-// Ortho depth is linear, so wide planes cost no precision. The perspective path
-// keeps the original viewer's near/far, with a near plane that scales with the
-// cloud so crisp depth testing has some precision to work with.
-// How far past the game camera's view the splats are still sorted and
-// drawn, as a share of its half width and height: room to pan before the
-// next sort.
-CULL_MARGIN :: f32(0.3)
-
-clip_planes :: proc(extent: f32, ortho: bool, iso_distance: f32) -> (near, far: f32) {
-	if ortho {
-		return max(iso_distance - extent * 4, extent * 0.01), iso_distance + extent * 4
-	}
-	return max(extent * 0.005, 0.01), max(extent * 40, 100)
-}
+// The picture --shot takes: once the keys are pressed (one a frame) and the
+// panels have found their size.
+SHOT_SETTLE :: 4 // frames
 
 main :: proc() {
-	rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
-	rl.InitWindow(1280, 720, "sandtable")
-	defer rl.CloseWindow()
-	rl.SetExitKey(.KEY_NULL) // Esc cancels placing; close the window to quit
-	rl.SetTargetFPS(60)
-
 	opts, opts_ok := parse_options(os.args[1:])
-	if !opts_ok {
-		fmt.eprintln(
-			"usage: sandtable <cloud.spz|.ply> [--model file.glb] [--world-scale u] [--pos x,y,z] [--yaw deg] [--scale s] [--ground y]\n" +
-			"                 [--snap ground|surface|plane] [--offset y] [--align] [--max-tilt deg] [--cell m] [--terrain-export prefix]\n" +
-			"                 [--level file.json] [--bench seconds] [--bench-out stats.json]\n" +
-			"       sandtable <level.json> [--model file.glb]",
-		)
+	if opts.help {
+		usage()
 		return
 	}
+	if !opts_ok {
+		usage()
+		os.exit(2)
+	}
+	check.verbose, check.print_setup = opts.verbose, opts.verbose
 	// a level: its capture, unless one is given, and its scale and terrain cell,
 	// so the terrain is built once, as the level was made. A level that exists
 	// but cannot be read stops here: nothing may be saved over it.
 	if opts.level_arg && !os.exists(opts.level) {
 		fmt.eprintf("level %s: no such file\n", opts.level)
-		return
+		os.exit(1)
 	}
 	open_at_start := len(opts.level) > 0 && os.exists(opts.level)
 	cloud_given := len(opts.cloud) > 0
 	if open_at_start {
 		l, ok := level_read(opts.level)
-		if !ok do return
+		if !ok do os.exit(1)
 		if !cloud_given do opts.cloud = scene.resolve(opts.level, l.terrain)
 		opts.world_scale = l.world_scale
 		opts.cell_m = l.terrain_cell
@@ -114,42 +98,31 @@ main :: proc() {
 	defer delete(cloud_path)
 	path := cloud_path
 
-	view, load_err := load_view(path)
+	// Esc cancels placing; close the window to quit
+	g, window_ok := window.open("sandtable", 1280, 720, {vsync = opts.bench == 0, verbose = opts.verbose, hidden = opts.check || len(opts.shot) > 0})
+	if !window_ok do os.exit(1)
+	defer window.close()
+	d: Draw
+	if !draw_init(&d, g) do os.exit(1)
+	defer draw_destroy(&d)
+	if opts.check do os.exit(0 if run_checks(&d) else 1)
+
+	view, load_err := load_view(g, path)
+	if load_err != "" {
+		load_err = strings.clone(load_err)
+		fmt.eprintf("load %s: %s\n", path, load_err)
+		if len(opts.shot) > 0 do os.exit(1)
+	}
 	defer release_view(&view)
-
-	splat, splat_ok := splat_init()
-	if !splat_ok {
-		fmt.eprintln("splat shader failed to compile")
-		return
-	}
-	defer splat_unload(&splat)
-
-	post: Post
-	post_init(&post)
-	defer post_unload(&post)
-	if post.shader.id == 0 {
-		fmt.eprintln("post shader failed to compile")
-		return
-	}
-
-	targets: Targets
-	defer targets_destroy(&targets)
-
-	model_shader, model_shader_ok := model_shader_init()
-	if !model_shader_ok {
-		fmt.eprintln("model shader failed to compile")
-		return
-	}
-	defer model_shader_unload(&model_shader)
 
 	placement := Placement{overlay = true, visible = true}
 	defer placement_destroy(&placement)
 	// path of a model that failed to load; a copy, as dropped paths die with
-	// UnloadDroppedFiles
+	// the next poll
 	model_err_buf: [512]u8
 	model_err := ""
 	if len(opts.model) > 0 {
-		if _, ok := placement_load_asset(&placement, opts.model, model_shader.shader); !ok {
+		if _, ok := placement_load_asset(&d, &placement, opts.model); !ok {
 			model_err = fmt.bprint(model_err_buf[:], opts.model)
 		}
 	}
@@ -157,27 +130,24 @@ main :: proc() {
 
 	ground_proxy := World_Terrain{cell_m = opts.cell_m, export = opts.export}
 	defer world_terrain_destroy(&ground_proxy)
-	world_terrain_build(&ground_proxy, view, placement.world_scale, model_shader.shader)
+	world_terrain_build(&d, &ground_proxy, view, placement.world_scale)
 	game_map: World_Map
 	defer world_map_destroy(&game_map)
 
 	// pixlsplat's defaults: quant + outline + crisp on, 2x supersampling, no dither
-	cfg := Post_Settings{quant = true, crisp = true, outline = true, ss = 2, dither = 0}
+	cfg := pixelart.Settings{quant = true, crisp = true, outline = true, ss = 2, dither = 0}
 	tune: Pixel_Tune
-	upscale: Upscale
-	upscale_init(&upscale)
-	defer upscale_destroy(&upscale)
 	ui: Ui
-	ui_init(&ui)
+	ui_init(&ui, &d)
 	defer ui_destroy(&ui)
 	ps: Panels
 	defer panels_destroy(&ps)
 	crisp_alpha := f32(0.35)
-	palette_mode := Palette_Mode.Extracted
+	palette_mode := pixelart.Palette_Mode.Extracted
 	game_cam := true
 	grade_strength := f32(1) // Commandos grade; only applied with the Commandos palette
 
-	free_cam: rl.Camera3D
+	free_cam: Camera
 	iso: Iso
 	frame_views(&free_cam, &iso, view)
 
@@ -188,110 +158,102 @@ main :: proc() {
 	}
 	missing := 0
 	if open_at_start {
-		m, ok := open_level(opts.level, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv, model_shader.shader, keep_cloud = cloud_given)
-		if !ok do return
+		m, ok := open_level(&d, opts.level, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv, keep_cloud = cloud_given)
+		if !ok do os.exit(1)
 		missing = m
 		// --model with a level: the model A places
 		if len(opts.model) > 0 {
-			if idx, found := placement_load_asset(&placement, opts.model, model_shader.shader); found && len(placement.ed.instances) == 0 {
+			if idx, found := placement_load_asset(&d, &placement, opts.model); found && len(placement.ed.instances) == 0 {
 				placement.template.asset = idx
 			}
 		}
 	}
-	apply_palette(&post, palette_mode, view, placement_colors(&placement))
-
-	last_fwd: [3]f32
-	last_pos: [3]f32
-	last_target: [3]f32
-	last_fovy: f32
+	apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 
 	// the speed test: uncapped, on the gameplay map
 	bench := Bench{seconds = opts.bench, out = opts.bench_out}
 	defer bench_destroy(&bench)
 	if bench.seconds > 0 {
-		rl.ClearWindowState({.VSYNC_HINT})
-		rl.SetTargetFPS(0)
 		game_cam = true
 		ui.visible = false // the panels are not what is measured
-		world_map_build(&game_map, &lv, &placement, ground_proxy, model_shader.shader)
+		world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
 		bench_start(&bench, &game_map, iso, int(cfg.ss), int(view.count))
 		fmt.printfln("bench: %d phases of %.0f s, each after %.0f s of warm-up%s", len(BENCH_PHASES), bench_phase_seconds(&bench), BENCH_WARMUP,
 			"" if bench.ok else fmt.tprintf(": cannot start, %s", bench.note))
 	}
 
-	for !rl.WindowShouldClose() {
-		if bench.seconds > 0 && bench_frame(&bench, &game_map, &iso, placement.world_scale) do break
+	frame := 0
+	for window.poll() {
+		if len(opts.shot) > 0 {
+			if frame < len(opts.press) do press(&ui, opts.press[frame])
+			if frame == len(opts.press) + SHOT_SETTLE do window.capture(opts.shot)
+			if frame > len(opts.press) + SHOT_SETTLE do break
+		}
+		frame += 1
+		if bench.seconds > 0 && bench_frame(&bench, &d, &game_map, &iso, placement.world_scale) do break
 		if bench.ok do cfg.ss = type_of(cfg.ss)(bench_ss(&bench))
 		ui_begin(&ui)
 		ui_mouse := ui_has_mouse(&ui)
 		// ---- input ---------------------------------------------------------
 		// a level picked in the panels opens like a dropped one
 		if len(ps.open_level) > 0 {
-			if m, ok := open_level(ps.open_level, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv, model_shader.shader); ok {
+			if m, ok := open_level(&d, ps.open_level, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
 				missing = m
-				load_err = .None
-				last_fwd = {}
-				apply_palette(&post, palette_mode, view, placement_colors(&placement))
+				load_err = ""
+				apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 			}
 			ps.open_level = ""
 		}
-		if rl.IsFileDropped() {
-			files := rl.LoadDroppedFiles()
-			if files.count > 0 {
-				p := string(files.paths[0])
-				if strings.has_suffix(strings.to_lower(p, context.temp_allocator), ".json") {
-					if m, ok := open_level(p, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv, model_shader.shader); ok {
-						missing = m
-						load_err = .None
-						last_fwd = {}
-						apply_palette(&post, palette_mode, view, placement_colors(&placement))
-					}
-				} else if is_model_path(p) {
-					// load it (once) and start placing it
-					if idx, ok := placement_load_asset(&placement, p, model_shader.shader); ok {
-						template := placement.template
-						template.asset = idx
-						placement_begin_place(&placement, template)
-						model_err = ""
-						apply_palette(&post, palette_mode, view, placement_colors(&placement))
-					} else {
-						model_err = fmt.bprint(model_err_buf[:], p)
-					}
+		if files := window.dropped(); len(files) > 0 {
+			p := files[0]
+			if strings.has_suffix(strings.to_lower(p, context.temp_allocator), ".json") {
+				if m, ok := open_level(&d, p, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
+					missing = m
+					load_err = ""
+					apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
+				}
+			} else if glb.is_path(p) {
+				// load it (once) and start placing it
+				if idx, ok := placement_load_asset(&d, &placement, p); ok {
+					template := placement.template
+					template.asset = idx
+					placement_begin_place(&placement, template)
+					model_err = ""
+					apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 				} else {
-					next, e := load_view(p)
-					if e == .None {
-						release_view(&view)
-						view = next
-						load_err = .None
-						delete(cloud_path)
-						cloud_path = strings.clone(p)
-						frame_views(&free_cam, &iso, view)
-						placement_reset(&placement, opts, view)
-						level_new(&lv, cloud_path)
-						missing = 0
-						world_terrain_build(&ground_proxy, view, placement.world_scale, model_shader.shader)
-						apply_palette(&post, palette_mode, view, placement_colors(&placement))
-						last_fwd = {}
-					} else {
-						load_err = e
-						fmt.eprintf("load %s: %v\n", p, e)
-					}
+					model_err = fmt.bprint(model_err_buf[:], p)
+				}
+			} else {
+				next, e := load_view(g, p)
+				if e == "" {
+					release_view(&view)
+					view = next
+					load_err = ""
+					delete(cloud_path)
+					cloud_path = strings.clone(p)
+					frame_views(&free_cam, &iso, view)
+					placement_reset(&placement, opts, view)
+					level_new(&lv, cloud_path)
+					missing = 0
+					world_terrain_build(&d, &ground_proxy, view, placement.world_scale)
+					apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
+				} else {
+					load_err = strings.clone(e) // told until something loads
+					fmt.eprintf("load %s: %s\n", p, e)
 				}
 			}
-			rl.UnloadDroppedFiles(files)
 		}
 
-		cmd := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) || rl.IsKeyDown(.LEFT_SUPER) || rl.IsKeyDown(.RIGHT_SUPER)
-		if rl.IsKeyPressed(.R) && !cmd {
+		cmd := window.cmd_down()
+		if window.pressed(.R) && !cmd {
 			frame_views(&free_cam, &iso, view)
-			last_fwd = {}
 		}
 		// ---- level -----------------------------------------------------------
 		if ui_key(&ui, .S, cmd = true) {
 			level_save(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
 		}
 		if ui_key(&ui, .E, cmd = true) {
-			level_export(&lv, &placement, cloud_path, ground_proxy, &game_map, model_shader.shader)
+			level_export(&d, &lv, &placement, cloud_path, ground_proxy, &game_map)
 		}
 		if ui_key(&ui, .R, cmd = true) {
 			switch {
@@ -301,59 +263,53 @@ main :: proc() {
 				level_say(&lv, true, "unsaved changes: ctrl+R again to drop them and reload %s", lv.path)
 			case:
 				reload := strings.clone(lv.path, context.temp_allocator)
-				if m, ok := open_level(reload, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv, model_shader.shader); ok {
+				if m, ok := open_level(&d, reload, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
 					missing = m
-					last_fwd = {}
-					apply_palette(&post, palette_mode, view, placement_colors(&placement))
+						apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 				}
 			}
 		}
 		if ui_key(&ui, .C) {
 			game_cam = !game_cam
-			last_fwd = {}
 		}
 		if ui_key(&ui, .P) {
-			if palette_mode == .Extracted {
-				palette_mode = .Commandos
-			} else {
-				palette_mode = .Extracted
-			}
-			apply_palette(&post, palette_mode, view, placement_colors(&placement))
+			palette_mode = .Commandos if palette_mode == .Extracted else .Extracted
+			apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 		}
-		shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
-		if (rl.IsKeyPressed(.Z) && shift && !cmd) || ps.rebuild {
+		shift := window.shift_down()
+		if (window.pressed(.Z) && shift && !cmd) || ps.rebuild {
 			ps.rebuild = false
-			world_terrain_build(&ground_proxy, view, placement.world_scale, model_shader.shader)
-			if ground_proxy.view == .Map do world_map_build(&game_map, &lv, &placement, ground_proxy, model_shader.shader)
+			world_terrain_build(&d, &ground_proxy, view, placement.world_scale)
+			if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
 		}
 		next_view: Maybe(Terrain_View) = ps.want_view
 		ps.want_view = nil
-		if rl.IsKeyPressed(.TAB) do next_view = Terrain_View((int(ground_proxy.view) + 1) % len(Terrain_View))
+		if window.pressed(.TAB) do next_view = Terrain_View((int(ground_proxy.view) + 1) % len(Terrain_View))
 		if v, ok := next_view.?; ok && v != ground_proxy.view {
 			ground_proxy.view = v
-			if ground_proxy.view == .Map do world_map_build(&game_map, &lv, &placement, ground_proxy, model_shader.shader)
+			if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
 		}
 		// toggles, same letters as pixlsplat
-		if rl.IsKeyPressed(.Q) do cfg.quant = !cfg.quant
-		if rl.IsKeyPressed(.X) do cfg.crisp = !cfg.crisp
-		if rl.IsKeyPressed(.E) && !cmd do cfg.outline = !cfg.outline
-		if rl.IsKeyPressed(.S) && !cmd do cfg.ss = 3 - cfg.ss // 1 <-> 2
-		if rl.IsKeyPressed(.D) do cfg.dither = 0 if cfg.dither >= 1 else cfg.dither + 0.5
-		if rl.IsKeyPressed(.G) do grade_strength = 1 if grade_strength <= 0 else grade_strength - 0.5 // 1 -> 0.5 -> 0
+		if window.pressed(.Q) do cfg.quant = !cfg.quant
+		if window.pressed(.X) do cfg.crisp = !cfg.crisp
+		if window.pressed(.E) && !cmd do cfg.outline = !cfg.outline
+		if window.pressed(.S) && !cmd do cfg.ss = 3 - cfg.ss // 1 <-> 2
+		if window.pressed(.D) do cfg.dither = 0 if cfg.dither >= 1 else cfg.dither + 0.5
+		if window.pressed(.G) do grade_strength = 1 if grade_strength <= 0 else grade_strength - 0.5 // 1 -> 0.5 -> 0
 		// The extracted palette is built from the ungraded cloud, so the grade only
 		// goes with the fixed Commandos palette.
 		cfg.grade = grade_strength if palette_mode == .Commandos else 0
-		if rl.IsKeyPressed(.LEFT_BRACKET) do crisp_alpha = clamp(crisp_alpha - 0.05, 0.05, 0.95)
-		if rl.IsKeyPressed(.RIGHT_BRACKET) do crisp_alpha = clamp(crisp_alpha + 0.05, 0.05, 0.95)
+		if window.pressed(.LEFT_BRACKET) do crisp_alpha = clamp(crisp_alpha - 0.05, 0.05, 0.95)
+		if window.pressed(.RIGHT_BRACKET) do crisp_alpha = clamp(crisp_alpha + 0.05, 0.05, 0.95)
 
 		// ---- camera ----------------------------------------------------------
 		// a left press only turns the camera once it is a drag, so a click
 		// can place or select (editor.Click)
 		left_drag := placement.click.dragged
-		win := [2]f32{f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())}
+		win := window.size()
 		ws := placement.world_scale if placement.world_scale > 0 else 1
 		px := level_pixel(&lv, iso, ws)
-		camera: rl.Camera3D
+		camera: Camera
 		grid: artgrid.Grid
 		if game_cam {
 			// the zoom stops at the level's two ends; tuning goes past them
@@ -380,33 +336,25 @@ main :: proc() {
 		} else {
 			update_orbit(&free_cam, left_drag, use_mouse = !ui_mouse)
 			camera = free_cam
-			grid = artgrid.fixed({rl.GetScreenWidth(), rl.GetScreenHeight()}, PIXEL_SIZE_FREE, camera.target)
+			grid = artgrid.fixed({i32(win.x), i32(win.y)}, PIXEL_SIZE_FREE, camera.target)
 		}
-		targets_resize(&targets, grid.w, grid.h)
 		bench.art = {grid.w, grid.h}
-		near, far := clip_planes(view.extent, game_cam, iso.distance)
+		near, far := cpu.clip_planes(view.extent, game_cam, iso.distance)
 
 		// the scene pass's view & projection, also for the cursor's ray
-		rt := targets.scene[cfg.ss]
-		rw, rh := f32(rt.texture.width), f32(rt.texture.height)
+		rw, rh := f32(grid.w * cfg.ss), f32(grid.h * cfg.ss)
 		aspect := rw / rh
-		view_m := rl.GetCameraMatrix(camera)
-		proj_m: rl.Matrix
-		if game_cam {
-			half_h := camera.fovy * 0.5
-			half_w := half_h * aspect
-			proj_m = rl.MatrixOrtho(-half_w, half_w, -half_h, half_h, near, far)
-		} else {
-			proj_m = rl.MatrixPerspective(camera.fovy, aspect, near, far)
-		}
-		// where the picture is drawn: grid.origin, grid.size (it overhangs the window)
-		pic := rl.Rectangle{grid.origin.x, grid.origin.y, grid.size.x, grid.size.y}
+		view_m := camera_view(camera)
+		proj_m := camera_projection(camera, aspect, near, far)
+		view_proj := proj_m * view_m
 
 		// ---- objects: keyboard, then mouse, then onto the terrain --------------
-		placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, rl.GetFrameTime(), ground_proxy.ok)
-		mouse := rl.GetMousePosition()
-		on_picture := mouse.x >= max(0, pic.x) && mouse.y >= max(0, pic.y) && mouse.x < min(pic.x + pic.width, win.x) && mouse.y < min(pic.y + pic.height, win.y)
-		ray, ray_ok := editor.screen_ray(linalg.inverse(proj_m * view_m), editor.ndc_from_screen(mouse - {pic.x, pic.y}, pic.width, pic.height))
+		placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, window.dt(), ground_proxy.ok)
+		mouse := window.mouse()
+		// the picture is drawn at grid.origin, grid.size (it overhangs the window)
+		lo, hi := linalg.max(grid.origin, 0), linalg.min(grid.origin + grid.size, win)
+		on_picture := mouse.x >= lo.x && mouse.y >= lo.y && mouse.x < hi.x && mouse.y < hi.y
+		ray, ray_ok := editor.screen_ray(linalg.inverse(view_proj), editor.ndc_from_screen(mouse - grid.origin, grid.size.x, grid.size.y))
 		placement_mouse(&placement, ray, ray_ok && on_picture && !ui_mouse, mouse, ground_proxy.t, ground_proxy.ok)
 		placement_settle(&placement, ground_proxy.t, ground_proxy.ok)
 		if lv.baseline { // just opened: what "saved" looks like, once settled
@@ -416,97 +364,83 @@ main :: proc() {
 		}
 		dirty := level_dirty(&lv, &placement, cloud_path, ground_proxy.cell_m)
 
-		// Re-sort when the view turns. A move only changes the order through
-		// perspective: in the orthographic game camera every splat's depth
-		// shifts by the same amount. But the game camera sorts only the
-		// splats that reach its view and a margin around it (CULL_MARGIN), so
-		// it re-sorts when it has panned through half that margin, or zoomed.
-		// Its position is not a trigger: turning swings the position round
-		// the target, and the direction already covers that (one sort per
-		// ~1.8°), while the position alone re-sorted every few frames.
-		fwd := linalg.normalize(camera.target - camera.position)
-		cull: splatsort.Cull
-		resort_move := 0.01 * view.extent
-		if game_cam {
-			half_h := camera.fovy * 0.5
-			half := [2]f32{half_h * aspect, half_h}
-			right := linalg.normalize(linalg.cross(fwd, [3]f32{0, 1, 0}))
-			up := linalg.cross(right, fwd)
-			cull = {enabled = true, centre = camera.target, right = right, up = up, half = half * (1 + CULL_MARGIN)}
-			resort_move = 0.5 * CULL_MARGIN * min(half.x, half.y)
-		}
-		zoomed := game_cam && abs(camera.fovy - last_fovy) > 0.02 * camera.fovy
-		if view.count > 0 &&
-		   (linalg.dot(fwd, last_fwd) < 0.9995 || zoomed ||
-			linalg.vector_length(camera.target - last_target) > resort_move ||
-			(!game_cam && linalg.vector_length(camera.position - last_pos) > resort_move)) {
-			t_sort := time.tick_now()
-			sort_order(&view, camera.position, fwd, far, cull)
-			rl.UpdateTexture(view.order_tex, raw_data(view.order_px))
-			bench_sorted(&bench, time.duration_milliseconds(time.tick_since(t_sort)))
-			last_fwd, last_pos, last_target, last_fovy = fwd, camera.position, camera.target, camera.fovy
-		}
-
-		// ---- pass 1: objects + splats into a transparent, premultiplied target
 		show_model := placement.visible && placement_has_objects(&placement)
 		show_box := ground_proxy.ok && (ground_proxy.view == .Greybox || ground_proxy.view == .Both)
 		show_map := ground_proxy.view == .Map && game_map.ok
 		show_splats := view.count > 0 && (ground_proxy.view == .Splats || ground_proxy.view == .Both)
 		if show_map do world_map_guard(&game_map, placement.cursor, placement.cursor_ok, camera.target - camera.position)
 
-		rl.BeginTextureMode(rt)
-		rl.ClearBackground(rl.BLANK)
-		if show_splats || show_model || show_box || show_map || bench.ok {
-			rl.BeginMode3D(camera)
-			// BeginMode3D builds its projection from raylib's default cull
-			// distances; the splat shader uses proj_m. Meshes must use the same
-			// one or their depth does not line up with the splats'.
-			rlgl.SetMatrixProjection(proj_m)
-			// opaque objects first: they write depth, the splats test against them
-			if show_model do placement_draw(&placement)
-			if show_box do greybox_draw(ground_proxy.box)
-			if show_map do world_map_draw(&game_map)
-			if bench.ok do bench_draw(&bench, &game_map)
-			if show_splats {
-				splat_set_frame(&splat, view_m, proj_m, rw, rh, game_cam, cfg.crisp, crisp_alpha)
-				drawn := view
-				if bench.ok do drawn.visible = bench_visible(&bench, view.visible)
-				splat_draw(&splat, drawn, cfg.crisp)
-			}
-			rl.EndMode3D()
-		}
-		rl.EndTextureMode()
-
-		// ---- pass 2: resolve to pixel art on the GPU -------------------------
-		post_apply(&post, rt.texture, targets.art, targets.w, targets.h, cfg)
-
-		rl.BeginDrawing()
-		rl.ClearBackground(rl.BLACK)
-		upscale_draw(&upscale, targets.art.texture, targets.w, targets.h, pic)
-		// the overlay projects into the picture: shift it with the picture
-		rl.BeginMode2D(rl.Camera2D{offset = {pic.x, pic.y}, zoom = 1})
-		draw_placement_overlay(&placement, view_m, proj_m, pic.width, pic.height, ground_proxy.t, ground_proxy.ok)
-		rl.EndMode2D()
-
+		// ---- outlines and panels, onto the canvas ----------------------------
+		draw.canvas_begin(&d.canvas, win, window.scale())
+		draw_placement_overlay({&d.canvas, view_proj, grid.origin, grid.size}, &placement, ground_proxy.t, ground_proxy.ok)
 		panels(&ui, &ps, Ui_Env{
 			lv = &lv, p = &placement, wt = &ground_proxy, wm = &game_map,
 			cfg = &cfg, crisp_alpha = &crisp_alpha, grade = &grade_strength, tune = &tune,
 			palette = palette_mode, game_cam = game_cam, px = px, grid = grid,
 			view_height = iso.view_height, world_scale = ws, win = win, splats = int(view.count),
 			title = view.name if len(view.name) > 0 else path,
-			load_err = fmt.tprintf("load failed: %v", load_err) if load_err != .None else "",
+			load_err = fmt.tprintf("load failed: %s", load_err) if load_err != "" else "",
 			model_err = model_err, dirty = dirty, missing = missing,
 			cursor_game = level_cursor_game(&lv, &placement, ground_proxy),
 		})
 		ui_end(&ui)
 		draw_message(&ui, &lv, win)
-		rl.EndDrawing()
+
+		// ---- the frame -------------------------------------------------------
+		// a panel's click may have changed ss since the camera was set up:
+		// that is for the next frame
+		settings := cfg
+		settings.ss = i32(rh) / grid.h
+		if f, ok := window.frame_begin(); ok {
+			timing := bench.ok
+			render.timer_begin_frame(&d.timer)
+			d.timer.tag = bench_tag(&bench)
+			// before the splats are seen to: a sort starts their count again
+			first := bench_first(&bench, &d, &view)
+			if show_splats {
+				fwd := linalg.normalize(camera.target - camera.position)
+				work := splats_encode(&d, &view, f.enc, {
+					cam = {view = view_m, proj = proj_m, screen = {rw, rh}, near = near, far = far, ortho = game_cam, margin = cpu.CULL_MARGIN if game_cam else 0},
+					valid = true, fwd = fwd, target = camera.target, half = {camera.fovy * 0.5 * aspect, camera.fovy * 0.5},
+				})
+				bench_sorted(&bench, work)
+			}
+
+			// pass 1: opaque objects first: they write depth, the splats test
+			// against them
+			pass := scene_begin(&d, f.enc, grid.w, grid.h, settings.ss)
+			if show_model do placement_draw(&d, &placement, view_proj)
+			if show_box do greybox_draw(&d, ground_proxy.box, view_proj)
+			if show_map do world_map_draw(&d, &game_map, view_proj)
+			if bench.ok do bench_draw(&d, &bench, &game_map)
+			draw.solid_draw(g, &d.solid, pass, view_proj)
+			if show_splats do splats_draw(&d, &view, pass, settings.crisp, crisp_alpha, first)
+			scene_end(pass)
+
+			// pass 2: resolved to pixel art, then over the window
+			pixelart.post_encode(g, &d.post, f.enc, d.scene.color_view, d.art.color_view, grid.w, grid.h, settings)
+			pixelart.upscale_encode(g, &d.upscale, f.enc, d.art.color_view, f.view, grid.origin * window.scale(), grid.scale * window.scale())
+			draw.canvas_draw(&d.canvas, f.enc, f.view, f.w, f.h)
+			if timing do render.timer_encode(&d.timer, f.enc, nil)
+			if !window.frame_end(f) do os.exit(1)
+			if timing do render.timer_after_submit(&d.timer)
+		}
 		free_all(context.temp_allocator)
 	}
 
 	if bench.seconds > 0 do bench_report(&bench, &game_map)
 
 	// closing with unsaved changes: keep them next to the level
-	level_autosave(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
+	if len(opts.shot) == 0 do level_autosave(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
+	if gpu.errors > 0 {
+		fmt.eprintfln("%d wgpu errors (the first are printed above)", gpu.errors)
+		if len(opts.shot) > 0 do os.exit(1)
+	}
+}
+
+// A key of --press.
+press :: proc(ui: ^Ui, p: Ui_Press) {
+	if p.cmd do ui_press(ui, p.key, cmd = true)
+	else do window.tap(p.key)
 }
 
