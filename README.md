@@ -221,7 +221,7 @@ Positions are map metres: the region turned by the map's yaw (see *Gameplay map*
 |---------------|------|
 | `map` | the gameplay map, written first: buildings, walls, trees, low walls and the cars (as props), with their heights. Everything solid is here |
 | `props` | every object, for drawing its GLB in the game later: asset, x, y, elevation (m), yaw, scale, tilt, size. Their solids are already in the map |
-| `playerSpawn`, `extraction`, `objective`, `guards`, anything else | the designer's `levels/krakow/mission.base.json`, untouched. Without one: no guards, and a spawn on open ground of the map near its middle |
+| `playerSpawn`, `extraction`, `objective`, `guards`, anything else | the designer's `levels/krakow/mission.base.json`, untouched. Without one: no guards, and a spawn on open ground of the map near its middle. Trains go here too (`vehicles`, `tracks`, `trains`: commandos' `mission/trains.odin`), their models relative to the exported mission |
 | `sandtable` | the level it came from, the map's corner and yaw, world scale, ground height: how to map back |
 
 The game no longer reads `coordinateSpace`, `buildings`, `walls` or `cover`. If the base mission has them they are not written, and the export says so: make them map edits (`Volume`, `Building`) instead.
