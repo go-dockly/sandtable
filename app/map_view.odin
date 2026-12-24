@@ -11,11 +11,15 @@ package main
 //   ctrl+E      also writes build/map.json + map.bin, and the mission points
 //               at it with "map"
 //
-// The map is rebuilt on entering the view, on shift+Z in it, and on export.
+// The map is rebuilt on entering the view, on shift+Z in it, and on export; and
+// while tracks are edited, which are checked against it, when what it is made
+// of changed (world_map_fresh).
 // Edits are written in the level's "map" section by hand for now.
 
 import "core:fmt"
+import "core:hash"
 import "core:math"
+import "core:mem"
 import "core:os"
 
 import "cmd:gamemap"
@@ -39,13 +43,39 @@ World_Map :: struct {
 	cone_key: [4]i32, // the guard's cell, layer and facing (5° steps) it was computed for
 	cone_ok:  bool,
 	guard:    [3]f32, // map metres, his feet
+	key:      Map_Key,
+	builds:   int, // counts up with every build, also one that failed
+}
+
+// What a map was made of.
+Map_Key :: struct {
+	terrain, level: int, // the terrain's build, the level opened (its edits, its region)
+	world_scale:    f32,
+	objects:        u64,
+}
+
+world_map_key :: proc(lv: ^Level_State, p: ^Placement, wt: World_Terrain) -> Map_Key {
+	h := hash.fnv64a(nil)
+	for inst in p.ed.instances {
+		inst := inst
+		h = hash.fnv64a(mem.ptr_to_bytes(&inst.id), h)
+		h = hash.fnv64a(mem.ptr_to_bytes(&inst.asset), h)
+		h = hash.fnv64a(mem.ptr_to_bytes(&inst.transform), h)
+	}
+	return {wt.builds, lv.opened, p.world_scale, h}
+}
+
+// The map as things stand now, built again only if they changed.
+world_map_fresh :: proc(d: ^Draw, wm: ^World_Map, lv: ^Level_State, p: ^Placement, wt: World_Terrain) -> bool {
+	if wm.builds > 0 && wm.key == world_map_key(lv, p, wt) do return wm.ok
+	return world_map_build(d, wm, lv, p, wt)
 }
 
 world_map_destroy :: proc(wm: ^World_Map) {
 	gamemap.destroy(&wm.m)
 	greybox_unload(&wm.box)
 	delete(wm.cone)
-	wm^ = {}
+	wm^ = {builds = wm.builds}
 }
 
 // The level's map section, or the one the first export will create.
@@ -66,6 +96,8 @@ level_set_map :: proc(lv: ^Level_State, s: Maybe(scene.Map_Section)) {
 // level's edits. Reports what the edits could not do on stderr.
 world_map_build :: proc(d: ^Draw, wm: ^World_Map, lv: ^Level_State, p: ^Placement, wt: World_Terrain) -> bool {
 	world_map_destroy(wm)
+	wm.key = world_map_key(lv, p, wt)
+	wm.builds += 1
 	if !wt.ok do return false
 	g, ok := level_game(lv, p, wt)
 	if !ok do return false

@@ -146,6 +146,24 @@ assert [t['id'] for t in m['trains']] == ['round'], m['trains']
 assert [t['id'] for t in m['tracks']] == ['ring', 'siding'] and len(m['tracks'][0]['points']) == 4
 r = json.load(open('levels/rail/level.json'))['railway']
 assert [t['id'] for t in r['trains']] == ['round', 'long'], r['trains']"
+# the ring keeps clear of everything; a line through the house and the car does not
+says() { # NAME TEXT: in the last output
+	if grep -q -- "$2" "$log"; then pass "$1"; else fail "$1"; tail -5 "$log"; fi
+}
+python3 - <<-'P'
+	import json, os
+	level = json.load(open("levels/rail/level.json"))
+	level["railway"]["tracks"] = [{"id": "line", "points": [[-18, 0], [0, 0], [0, 18]]}]
+	level["railway"]["trains"] = []
+	os.makedirs("levels/blocked", exist_ok=True)
+	json.dump(level, open("levels/blocked/level.json", "w"))
+P
+ok "a ring round the house exported" "${rail[@]}" --press "ctrl+E" --shot no.png
+if grep -q "tracks run through" "$log"; then fail "with nothing in its way"; else pass "with nothing in its way"; fi
+ok "a line through the house exported" "$bin" levels/blocked/level.json --press "ctrl+E" --shot no.png
+says "with a warning" "tracks run through"
+ok "picture: what is in its way" "$bin" levels/blocked/level.json --press "F1,ONE" --shot blocked.png
+looks "in red" "0.0005 < share((r > 0.9) & (abs(g - 70 / 255) < 0.05) & (abs(bl - 60 / 255) < 0.05)) < 0.02" blocked.png
 ok "commandos plays the railway" ./commandos levels/rail/build/mission.json --shot rail_played.png
 
 exits "a capture that is not there: exit 1" 1 "$bin" nowhere.ply --shot no.png

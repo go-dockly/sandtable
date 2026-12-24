@@ -369,6 +369,7 @@ main :: proc() {
 			placement_mouse(&placement, ray, ray_ok && on_picture && !ui_mouse, mouse, ground_proxy.t, ground_proxy.ok)
 		}
 		rails_update(&d, &placement, &ground_proxy)
+		if placement.rails.on do rails_check(&d, &placement, ground_proxy, &game_map, &lv)
 		placement_settle(&placement, ground_proxy.t, ground_proxy.ok)
 		if lv.baseline { // just opened: what "saved" looks like, once settled
 			delete(lv.saved)

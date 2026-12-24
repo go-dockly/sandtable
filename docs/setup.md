@@ -14,7 +14,7 @@ Side by side:
 dev/
   owgpu/        the device, window, drawing & loading GLBs
   osplat/       loading, sorting & drawing splats
-  commandos/    the game: its gamemap package is built into sandtable
+  commandos/    the game: its gamemap, rail and raildraw packages are built into sandtable
   ospz/         .spz loading, used by osplat   (algo-boyz/ospz)
   ozstd/        zstd, used by ospz             (algo-boyz/ozstd)
   sandtable/

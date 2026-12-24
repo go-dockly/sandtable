@@ -46,6 +46,8 @@ Rails :: struct {
 	machines: map[^rail.Vehicle]raildraw.Machine,
 	built:   Rails_Key,
 	has_mesh: bool,
+	obstacles: [dynamic]tracks.Obstacle, // while tracks are edited: what is in their way
+	checked:  Obstacles_Key,
 	speed, wait: f32, // the panel's sliders
 }
 
@@ -54,6 +56,12 @@ Rails_Key :: struct {
 	version, terrain: int,
 	world_scale:      f32,
 	plane_y:          f32,
+}
+
+// What the obstacles were looked for with.
+Obstacles_Key :: struct {
+	rails: Rails_Key,
+	maps:  int,
 }
 
 Rail_Model :: struct {
@@ -65,6 +73,7 @@ Rail_Model :: struct {
 
 rails_destroy :: proc(r: ^Rails) {
 	tracks.destroy_editor(&r.ed)
+	tracks.obstacles_destroy(&r.obstacles)
 	if r.has_mesh do draw.solid_mesh_free(&r.mesh)
 	for _, &m in r.machines do raildraw.machine_destroy(&m)
 	delete(r.machines)
@@ -124,6 +133,18 @@ rails_update :: proc(d: ^Draw, p: ^Placement, wt: ^World_Terrain) {
 	for &l in r.ed.lines do if l.length > 0 do raildraw.track_shapes(&shapes, &l)
 	if len(shapes.opaque) == 0 do return
 	r.mesh, r.has_mesh = draw.solid_mesh(d.g, shapes.opaque[:]), true
+}
+
+// What stands in the tracks' way, looked for again if they or the map changed.
+// After rails_update.
+rails_check :: proc(d: ^Draw, p: ^Placement, wt: World_Terrain, wm: ^World_Map, lv: ^Level_State) {
+	r := &p.rails
+	if len(r.ed.way.tracks) > 0 do world_map_fresh(d, wm, lv, p, wt)
+	key := Obstacles_Key{r.built, wm.builds}
+	if key == r.checked do return
+	r.checked = key
+	tracks.obstacles_destroy(&r.obstacles)
+	if wm.ok do r.obstacles = tracks.obstacles(&r.ed, &wm.m, p.world_scale)
 }
 
 // Everything on rails, into the scene pass. It is in metres.
@@ -187,7 +208,12 @@ rails_mouse :: proc(p: ^Placement, o: Overlay, ray: editor.Ray, ray_ok: bool, mo
 	clicked := editor.click_update(&p.click, window.button_down(.LEFT), mouse)
 	p.cursor_ok, e.hover, e.ghost.ok = false, {}, false
 	if !ray_ok do return
-	p.cursor, _, p.cursor_ok = editor.cursor_point(ray, ter, has_terrain, p.start.ground)
+	// on the ground, also behind a house: a track lies on it, and a point
+	// belongs under the mouse, not at the foot of the wall it is over
+	on_ground := false
+	if has_terrain do p.cursor, _, on_ground = terrain.raycast(ter, ray.origin, ray.dir, .Ground)
+	if !on_ground do p.cursor, _, on_ground = editor.ray_plane_y(ray, p.start.ground)
+	p.cursor_ok = on_ground
 	if e.mode == .Select || e.mode == .Draw do e.hover = rails_pick(p, o, ray, mouse)
 	if !p.cursor_ok do return
 	tracks.follow(e, p.cursor.xz, p.world_scale)
@@ -323,6 +349,8 @@ RAILS_LINE  :: [4]u8{110, 230, 255, 160}
 RAILS_POINT :: [4]u8{110, 230, 255, 255}
 RAILS_STOP  :: [4]u8{255, 120, 100, 255}
 RAILS_TRAIN :: [4]u8{120, 255, 140, 255}
+OBSTACLE_THROUGH :: [4]u8{255, 70, 60, 255}
+OBSTACLE_NEAR    :: [4]u8{255, 175, 60, 255}
 
 rails_overlay :: proc(o: Overlay, p: ^Placement) {
 	r := &p.rails
@@ -344,6 +372,7 @@ rails_overlay :: proc(o: Overlay, p: ^Placement) {
 		if q, ok := project_point(o, at); ok do draw.canvas_text(o.canvas, text, q.x + 8, q.y - 8, UI_TEXT, col)
 	}
 
+	names := make([dynamic][3]f32, context.temp_allocator) // x, y, width
 	for &l, i in e.lines {
 		this := e.picked.kind == .Track && e.picked.i == i
 		col := colour(e, {.Track, i, 0}, RAILS_LINE)
@@ -357,6 +386,27 @@ rails_overlay :: proc(o: Overlay, p: ^Placement) {
 			tip, tail := rail.track_at(&l, at + 0.8), rail.track_at(&l, at - 0.8)
 			d := tip - tail
 			for side in ([2]f32{-1, 1}) do overlay_line(o, rails_world(p, tail + {-d.y, d.x, 0} * side * 0.6), rails_world(p, tip), col, 2)
+		}
+		for ob in r.obstacles do if ob.track == i {
+			red := OBSTACLE_THROUGH if ob.through else OBSTACLE_NEAR
+			length := ob.to - ob.from
+			if length < 0 do length += l.length // over a ring's closing
+			pieces := max(int(length), 1)
+			for k in 0 ..< pieces {
+				a, b := ob.from + length * f32(k) / f32(pieces), ob.from + length * f32(k + 1) / f32(pieces)
+				overlay_line(o, rails_world(p, rail.track_at(&l, a)), rails_world(p, rail.track_at(&l, b)), red, 4)
+			}
+			// its name, under those already there
+			if q, ok := project_point(o, rails_world(p, rail.track_at(&l, tracks.obstacle_middle(&l, ob)))); ok {
+				at, text := q + {12, -8}, tracks.obstacle_name(ob)
+				w := draw.canvas_measure(o.canvas, text, UI_TEXT)
+				for moved := true; moved; {
+					moved = false
+					for t in names do if at.x < t.x + t[2] && at.x + w > t.x && abs(at.y - t.y) < UI_TEXT do at.y, moved = t.y + UI_TEXT, true
+				}
+				append(&names, [3]f32{at.x, at.y, w})
+				draw.canvas_text(o.canvas, text, at.x, at.y, UI_TEXT, red)
+			}
 		}
 		for q, n in e.way.tracks[i].points do spot(o, rails_place(p, i, q), 4, colour(e, {.Point, i, n}, RAILS_POINT))
 	}

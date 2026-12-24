@@ -34,6 +34,7 @@ UI_LEFT_W      :: 400
 UI_RIGHT_W     :: 340
 UI_KEY_W       :: 104 // the label column of key / value rows
 UI_MARGIN      :: 10
+PANEL_OBSTACLES :: 4 // so many are listed, the others counted
 
 // What the panels keep between frames, and what they ask main to do.
 Panels :: struct {
@@ -251,6 +252,14 @@ panel_rails :: proc(ui: ^Ui, e: Ui_Env) {
 		coloured(ctx, fmt.tprintf("%s: %s", t.id, why), COL_WARN)
 	}
 	if !r.on do return
+	for ob, n in r.obstacles {
+		mu.layout_row(ctx, {-1})
+		if n == PANEL_OBSTACLES {
+			coloured(ctx, fmt.tprintf("and %d more", len(r.obstacles) - n), COL_WARN)
+			break
+		}
+		coloured(ctx, fmt.tprintf("%s %s", ed.way.tracks[ob.track].id, tracks.obstacle_text(ob)), COL_BAD if ob.through else COL_WARN)
+	}
 
 	quarter := (UI_LEFT_W - 2 * ctx.style.padding - 3 * ctx.style.spacing - 12) / 4
 	mu.layout_row(ctx, {quarter, quarter, quarter, -1})

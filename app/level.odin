@@ -43,6 +43,7 @@ Level_State :: struct {
 	pixel:     Maybe(scene.Pixel), // the game camera's art size and zoom band; nil: from framing
 	confirm:   enum { None, Overwrite, Discard }, // waiting for the second press (CONFIRM_S)
 	confirm_at: time.Time,
+	opened:    int,    // counts up with every level opened or begun
 	baseline:  bool, // just loaded: take `saved` after the objects have settled
 	message:   [256]u8,
 	msg_len:   int,
@@ -320,6 +321,7 @@ open_level :: proc(
 	level_set_game(lv, l.game)
 	level_set_map(lv, l.map_section)
 	lv.pixel = l.pixel
+	lv.opened += 1
 	lv.baseline = true
 	n := len(p.ed.instances)
 	level_say(lv, missing > 0, "opened %s: %d object%s%s%s", path, n, "" if n == 1 else "s", level_trains(p),
@@ -337,6 +339,7 @@ level_new :: proc(lv: ^Level_State, cloud_path: string) {
 	level_set_game(lv, nil)
 	level_set_map(lv, nil)
 	lv.pixel = nil
+	lv.opened += 1
 	level_set_path(lv, scene.default_level_path(cloud_path, context.temp_allocator))
 }
 
@@ -475,10 +478,14 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	g = lv.game.? // the strings g had are freed
 
 	notes := make([dynamic]string, context.temp_allocator)
+	append(&notes, ..left_out)
+	rails_check(d, p, wt^, wm, lv)
+	in_the_way := 0
+	for ob in p.rails.obstacles do if ob.through do in_the_way += 1
+	if in_the_way > 0 do append(&notes, fmt.tprintf("tracks run through %d thing%s, see them with 1", in_the_way, "" if in_the_way == 1 else "s"))
 	if !has_base do append(&notes, fmt.tprintf("no %s: no guards or objective yet", g.base))
 	if stats.outside > 0 do append(&notes, fmt.tprintf("%d object%s outside the region", stats.outside, "" if stats.outside == 1 else "s"))
 	if stats.grid_w * stats.grid_h > NAV_CELLS_HINT do append(&notes, fmt.tprintf("%dx%d m: large for the game's navigation, shrink \"size\" in the level", stats.grid_w, stats.grid_h))
-	append(&notes, ..left_out)
 	if len(stats.replaced) > 0 {
 		append(&notes, fmt.tprintf("%s: %s ignored, the level has its own railway", g.base, strings.join(stats.replaced, ", ", context.temp_allocator)))
 	}
