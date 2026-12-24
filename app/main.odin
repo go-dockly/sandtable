@@ -16,7 +16,7 @@ package main
 // before the splats, with the same view & projection, so they are depth tested
 // against the cloud and resolved by the same pixel-art pass. They are placed
 // and picked with the mouse (editor/): the cursor's ray is unprojected through
-// that same view & projection.
+// that same view & projection. Tracks and trains likewise (rails.odin, tracks/).
 //
 // The terrain proxy (terrain/, terrain_view.odin) is built from the cloud at
 // load: the objects stand on it, the cursor finds the ground on it, and its
@@ -40,6 +40,7 @@ import "../artgrid"
 import "../editor"
 import "../pixelart"
 import "../scene"
+import "../tracks"
 
 BACKGROUND :: [4]u8{16, 14, 20, 255}
 
@@ -212,6 +213,9 @@ main :: proc() {
 					load_err = ""
 					apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 				}
+			} else if glb.is_path(p) && placement.rails.on {
+				rails_drop(&d, &lv, &placement, p)
+				apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
 			} else if glb.is_path(p) {
 				// load it (once) and start placing it
 				if idx, ok := placement_load_asset(&d, &placement, p); ok {
@@ -253,7 +257,7 @@ main :: proc() {
 			level_save(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
 		}
 		if ui_key(&ui, .E, cmd = true) {
-			level_export(&d, &lv, &placement, cloud_path, ground_proxy, &game_map)
+			level_export(&d, &lv, &placement, cloud_path, &ground_proxy, &game_map)
 		}
 		if ui_key(&ui, .R, cmd = true) {
 			switch {
@@ -349,13 +353,22 @@ main :: proc() {
 		view_proj := proj_m * view_m
 
 		// ---- objects: keyboard, then mouse, then onto the terrain --------------
-		placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, window.dt(), ground_proxy.ok)
+		if ui_key(&ui, .ONE) do rails_toggle(&placement)
+		if placement.rails.on do rails_keys(&ui, &lv, &placement)
+		else do placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, window.dt(), ground_proxy.ok)
 		mouse := window.mouse()
 		// the picture is drawn at grid.origin, grid.size (it overhangs the window)
 		lo, hi := linalg.max(grid.origin, 0), linalg.min(grid.origin + grid.size, win)
 		on_picture := mouse.x >= lo.x && mouse.y >= lo.y && mouse.x < hi.x && mouse.y < hi.y
 		ray, ray_ok := editor.screen_ray(linalg.inverse(view_proj), editor.ndc_from_screen(mouse - grid.origin, grid.size.x, grid.size.y))
-		placement_mouse(&placement, ray, ray_ok && on_picture && !ui_mouse, mouse, ground_proxy.t, ground_proxy.ok)
+		overlay := Overlay{&d.canvas, view_proj, grid.origin, grid.size}
+		rails_update(&d, &placement, &ground_proxy)
+		if placement.rails.on {
+			rails_mouse(&placement, overlay, ray, ray_ok && on_picture && !ui_mouse, mouse, ground_proxy.t, ground_proxy.ok)
+		} else {
+			placement_mouse(&placement, ray, ray_ok && on_picture && !ui_mouse, mouse, ground_proxy.t, ground_proxy.ok)
+		}
+		rails_update(&d, &placement, &ground_proxy)
 		placement_settle(&placement, ground_proxy.t, ground_proxy.ok)
 		if lv.baseline { // just opened: what "saved" looks like, once settled
 			delete(lv.saved)
@@ -368,11 +381,12 @@ main :: proc() {
 		show_box := ground_proxy.ok && (ground_proxy.view == .Greybox || ground_proxy.view == .Both)
 		show_map := ground_proxy.view == .Map && game_map.ok
 		show_splats := view.count > 0 && (ground_proxy.view == .Splats || ground_proxy.view == .Both)
-		if show_map do world_map_guard(&game_map, placement.cursor, placement.cursor_ok, camera.target - camera.position)
+		if show_map do world_map_guard(&game_map, placement.cursor, placement.cursor_ok && !placement.rails.on, camera.target - camera.position)
 
 		// ---- outlines and panels, onto the canvas ----------------------------
 		draw.canvas_begin(&d.canvas, win, window.scale())
-		draw_placement_overlay({&d.canvas, view_proj, grid.origin, grid.size}, &placement, ground_proxy.t, ground_proxy.ok)
+		draw_placement_overlay(overlay, &placement, ground_proxy.t, ground_proxy.ok)
+		rails_overlay(overlay, &placement)
 		panels(&ui, &ps, Ui_Env{
 			lv = &lv, p = &placement, wt = &ground_proxy, wm = &game_map,
 			cfg = &cfg, crisp_alpha = &crisp_alpha, grade = &grade_strength, tune = &tune,
@@ -384,6 +398,8 @@ main :: proc() {
 			cursor_game = level_cursor_game(&lv, &placement, ground_proxy),
 		})
 		ui_end(&ui)
+		rails_update(&d, &placement, &ground_proxy) // what a click or the panel changed
+		tracks.run(&placement.rails.ed, window.dt())
 		draw_message(&ui, &lv, win)
 
 		// ---- the frame -------------------------------------------------------
@@ -410,6 +426,7 @@ main :: proc() {
 			// against them
 			pass := scene_begin(&d, f.enc, grid.w, grid.h, settings.ss)
 			if show_model do placement_draw(&d, &placement, view_proj)
+			rails_draw(&d, &placement, view_proj)
 			if show_box do greybox_draw(&d, ground_proxy.box, view_proj)
 			if show_map do world_map_draw(&d, &game_map, view_proj)
 			if bench.ok do bench_draw(&d, &bench, &game_map)

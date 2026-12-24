@@ -24,6 +24,8 @@ package scene
 //                                     the Commandos export, see game.odin
 //     "pixel": { "metres": 0.1, "scaleMin": 3, "scaleMax": 6 },
 //                                     the game camera's art, see pixel.odin
+//     "railway": { "vehicles": [..], "tracks": [..], "trains": [..] },
+//                                     tracks and trains, see railway.odin
 //     "assets": [
 //       { "id": "volkswagen_82", "path": "../models/car/volkswagen_82.glb" }
 //     ],
@@ -45,6 +47,7 @@ import "core:strings"
 import "core:encoding/json"
 
 import "../editor"
+import "../tracks"
 
 FORMAT  :: "sandtable-level"
 VERSION :: 1
@@ -87,6 +90,7 @@ Level :: struct {
 	game:         Maybe(Game), // the Commandos export (game.odin); nil until the first one
 	map_section:  Maybe(Map_Section) `json:"map"`, // the gameplay map (map.odin); nil until the first one
 	pixel:        Maybe(Pixel),       // the game camera's art (pixel.odin); nil: the editor's default
+	railway:      tracks.Railway,     // tracks and trains (railway.odin); its paths relative to the level file
 	assets:       []Asset_Ref,
 	objects:      []Object,
 }
@@ -112,6 +116,7 @@ destroy :: proc(l: ^Level) {
 		delete(g.base)
 	}
 	if ms, ok := l.map_section.?; ok do destroy_map_section(&ms)
+	tracks.destroy(&l.railway)
 	l^ = {}
 }
 
@@ -166,6 +171,7 @@ encode :: proc(l: Level, allocator := context.allocator) -> string {
 	}
 	if ms, ok := l.map_section.?; ok do encode_map_section(&b, ms)
 	if px, ok := l.pixel.?; ok do encode_pixel(&b, px)
+	if !tracks.is_empty(l.railway) do encode_railway(&b, l.railway)
 
 	w(&b, "  \"assets\": [")
 	for a, i in l.assets {
@@ -287,6 +293,7 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (l: Level, warni
 	}
 	if ms, ok := &l.map_section.?; ok do check_map_section(ms, &warn, allocator)
 	check_pixel(&l, &warn)
+	check_railway(&l.railway, &warn, allocator)
 	return l, warn[:], .None
 }
 
@@ -337,6 +344,7 @@ Header :: struct {
 	game:         Maybe(Game),
 	map_section:  Maybe(Map_Section),
 	pixel:        Maybe(Pixel),
+	railway:      tracks.Railway, // its paths already relative to the level file
 }
 
 // A level from the editor's instances. asset_paths[i] is asset i's path,
@@ -363,6 +371,7 @@ build :: proc(ed: ^editor.Editor, asset_paths: []string, h: Header, allocator :=
 		l.game = g
 	}
 	if ms, ok := h.map_section.?; ok do l.map_section = clone_map_section(ms)
+	l.railway = tracks.clone(h.railway)
 
 	// asset index -> id, for the assets in use, in order of first use
 	ids := make([]string, len(asset_paths), context.temp_allocator)

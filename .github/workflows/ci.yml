@@ -61,12 +61,12 @@ jobs:
         # ospz and ozstd fail -vet themselves: vet ours only
         working-directory: sandtable
         run: |
-          odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,gamemap $COLLECTIONS
-          for p in terrain editor scene mapgen artgrid; do odin check $p -no-entry-point -vet -strict-style $COLLECTIONS; done
+          odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,tracks,gamemap,raildraw $COLLECTIONS
+          for p in terrain editor tracks scene mapgen artgrid; do odin check $p -no-entry-point -vet -strict-style $COLLECTIONS; done
       - name: Tests
         working-directory: sandtable
         run: |
-          for p in terrain editor scene mapgen artgrid pixelart; do odin test $p $COLLECTIONS; done
+          for p in terrain editor tracks scene mapgen artgrid pixelart; do odin test $p $COLLECTIONS; done
       - name: gamemap (commandos)
         working-directory: commandos
         run: odin test gamemap

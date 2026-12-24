@@ -58,6 +58,7 @@ import "../../owgpu/window"
 
 import "../editor"
 import "../terrain"
+import "../tracks"
 
 Transform :: editor.Transform
 Snap :: editor.Snap
@@ -76,6 +77,7 @@ Placement :: struct {
 	hover:       u64,    // Select: the object under the cursor, 0 if none
 	cursor:      [3]f32, // where the cursor meets the ground
 	cursor_ok:   bool,
+	rails:       Rails, // tracks and trains (rails.odin)
 }
 
 // Splat captures are not in metres (Krakow: ~0.005 units per metre), GLBs are.
@@ -349,6 +351,7 @@ placement_reset :: proc(p: ^Placement, o: Options, v: Splat_View) {
 	p.template = p.start
 	p.hover = 0
 	editor.reset(&p.ed)
+	tracks.reset(&p.rails.ed)
 	if len(p.assets) > 0 {
 		p.ed.selected = editor.add(&p.ed, p.start)
 	}
@@ -358,6 +361,7 @@ placement_destroy :: proc(p: ^Placement) {
 	for &a in p.assets do release_model_asset(&a)
 	delete(p.assets)
 	editor.destroy(&p.ed)
+	rails_destroy(&p.rails)
 	p^ = {}
 }
 
@@ -385,9 +389,10 @@ asset_of :: proc(p: ^Placement, inst: Instance) -> ^Model_Asset {
 
 // Every loaded model's colours, for the extracted palette. Temp allocator.
 placement_colors :: proc(p: ^Placement) -> [][4]u8 {
-	if len(p.assets) == 1 do return p.assets[0].colors
+	if len(p.assets) == 1 && len(p.rails.models) == 0 do return p.assets[0].colors
 	out := make([dynamic][4]u8, context.temp_allocator)
 	for a in p.assets do append(&out, ..a.colors)
+	for m in p.rails.models do append(&out, ..m.colours)
 	return out[:]
 }
 
@@ -726,8 +731,12 @@ to_world :: proc(m: Mat4, q: [3]f32) -> [3]f32 {
 // The model-space bounds, through the full object transform.
 overlay_bounds :: proc(o: Overlay, a: Model_Asset, t: Transform, world_scale: f32, col: [4]u8, thick: f32) {
 	if len(a.parts) == 0 do return
-	world := model_matrix(a, t, world_scale)
 	lo, hi := asset_bounds(a)
+	overlay_box(o, model_matrix(a, t, world_scale), lo, hi, col, thick)
+}
+
+// A box in a model's own space, `world` where that stands.
+overlay_box :: proc(o: Overlay, world: Mat4, lo, hi: [3]f32, col: [4]u8, thick: f32) {
 	corners: [8][3]f32
 	for k in 0 ..< 8 {
 		q := [3]f32{

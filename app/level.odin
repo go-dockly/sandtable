@@ -31,6 +31,7 @@ import "core:time"
 import "../mapgen"
 import "../terrain"
 import "../scene"
+import "../tracks"
 
 Level_State :: struct {
 	path:      string, // where ctrl+S writes; owned
@@ -146,6 +147,7 @@ level_text :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: 
 		game         = lv.game,
 		map_section  = lv.map_section,
 		pixel        = lv.pixel,
+		railway      = rails_relative(p.rails.ed.way, lv.path),
 	}
 	l := scene.build(&p.ed, paths, h)
 	return scene.encode(l)
@@ -166,7 +168,7 @@ level_confirmed :: proc(lv: ^Level_State, what: type_of(Level_State{}.confirm)) 
 
 level_dirty :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: f32) -> bool {
 	now := level_text(lv, p, cloud_path, cell_m, nil)
-	if len(lv.saved) == 0 do return len(p.ed.instances) > 0 // nothing on disk yet
+	if len(lv.saved) == 0 do return len(p.ed.instances) > 0 || !tracks.is_empty(p.rails.ed.way) // nothing on disk yet
 	return now != lv.saved
 }
 
@@ -200,7 +202,14 @@ level_save :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: 
 	lv.ours = true
 	lv.confirm = .None
 	n := len(p.ed.instances)
-	level_say(lv, false, "saved %s: %d object%s", lv.path, n, "" if n == 1 else "s")
+	level_say(lv, false, "saved %s: %d object%s%s", lv.path, n, "" if n == 1 else "s", level_trains(p))
+}
+
+// ", 1 track, 2 trains", or nothing for a level without. Temp allocated.
+level_trains :: proc(p: ^Placement) -> string {
+	n, m := len(p.rails.ed.way.tracks), len(p.rails.ed.way.trains)
+	if n == 0 do return ""
+	return fmt.tprintf(", %d track%s, %d train%s", n, "" if n == 1 else "s", m, "" if m == 1 else "s")
 }
 
 // Closing with unsaved changes: they go next to the level, not over it.
@@ -232,6 +241,14 @@ placement_apply_level :: proc(d: ^Draw, p: ^Placement, l: scene.Level, level_pat
 		}
 	}
 	scene.apply(l, &p.ed, index)
+	way := tracks.clone(l.railway)
+	for &v in way.vehicles {
+		path := scene.resolve(level_path, v.path)
+		delete(v.path)
+		v.path = path
+	}
+	tracks.reset(&p.rails.ed, way)
+	missing += rails_load(d, &p.rails)
 	p.world_scale = l.world_scale
 	p.max_tilt = l.max_tilt * math.RAD_PER_DEG
 	p.hover = 0
@@ -305,7 +322,7 @@ open_level :: proc(
 	lv.pixel = l.pixel
 	lv.baseline = true
 	n := len(p.ed.instances)
-	level_say(lv, missing > 0, "opened %s: %d object%s%s", path, n, "" if n == 1 else "s",
+	level_say(lv, missing > 0, "opened %s: %d object%s%s%s", path, n, "" if n == 1 else "s", level_trains(p),
 		fmt.tprintf(", %d model%s missing", missing, "" if missing == 1 else "s") if missing > 0 else "")
 	return missing, true
 }
@@ -376,8 +393,8 @@ NAV_CELLS_HINT :: 200 * 200
 // ctrl+E: writes the mission, and the gameplay map next to it. The level
 // keeps the game section (region and paths) and the map's yaw, so the next
 // export maps to the same coordinates; save the level to keep them.
-level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: World_Terrain, wm: ^World_Map) {
-	g, ok := level_game(lv, p, wt)
+level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: ^World_Terrain, wm: ^World_Map) {
+	g, ok := level_game(lv, p, wt^)
 	if !ok {
 		level_say(lv, true, "export: no terrain and no objects, nothing to map")
 		return
@@ -419,7 +436,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 
 	// the gameplay map first, so the mission can point at it: the game plays
 	// every mission on one, so without a map there is no mission
-	if !world_map_build(d, wm, lv, p, wt) {
+	if !world_map_build(d, wm, lv, p, wt^) {
 		level_say(lv, true, "export: no gameplay map (it is built from the capture's terrain): nothing written")
 		return
 	}
@@ -431,6 +448,8 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	map_note := fmt.tprintf("map %s: %d buildings, %d trees%s", map_rel, wm.stats.buildings, wm.stats.trees,
 		fmt.tprintf(", %d edit problems", wm.problems) if wm.problems > 0 else "")
 
+	rails_update(d, p, wt)
+	way, left_out := rails_export(p, mission_path)
 	text, stats := scene.export_mission(scene.Export_Input{
 		game         = g,
 		world_scale  = p.world_scale,
@@ -445,6 +464,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 		map_frame    = wm.m.frame,
 		game_map     = &wm.m,
 		pixel        = lv.pixel,
+		railway      = way,
 	}, context.temp_allocator)
 	if err := write_level(mission_path, text); err != nil {
 		level_say(lv, true, "export %s failed: %v", mission_path, err)
@@ -458,6 +478,10 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	if !has_base do append(&notes, fmt.tprintf("no %s: no guards or objective yet", g.base))
 	if stats.outside > 0 do append(&notes, fmt.tprintf("%d object%s outside the region", stats.outside, "" if stats.outside == 1 else "s"))
 	if stats.grid_w * stats.grid_h > NAV_CELLS_HINT do append(&notes, fmt.tprintf("%dx%d m: large for the game's navigation, shrink \"size\" in the level", stats.grid_w, stats.grid_h))
+	append(&notes, ..left_out)
+	if len(stats.replaced) > 0 {
+		append(&notes, fmt.tprintf("%s: %s ignored, the level has its own railway", g.base, strings.join(stats.replaced, ", ", context.temp_allocator)))
+	}
 	if new_section do append(&notes, "region set: ctrl+S keeps it")
 	append(&notes, map_note)
 	if len(stats.dropped) > 0 {
@@ -474,7 +498,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 			for n in names do delete(n)
 		}
 	}
-	level_say(lv, false, "exported %s: %d props, %dx%d m%s%s",
-		mission_path, stats.props, stats.grid_w, stats.grid_h,
+	level_say(lv, false, "exported %s: %d props%s, %dx%d m%s%s",
+		mission_path, stats.props, fmt.tprintf(", %d train%s", len(way.trains), "" if len(way.trains) == 1 else "s") if len(way.trains) > 0 else "", stats.grid_w, stats.grid_h,
 		" | " if len(notes) > 0 else "", strings.join(notes[:], " | ", context.temp_allocator))
 }

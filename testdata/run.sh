@@ -116,6 +116,38 @@ ok "commandos builds" odin build "$beside/commandos" -out:"$work/commandos" -o:s
 ok "commandos plays the export" ./commandos levels/town/build/mission.json --shot played.png
 looks "its floor and its solids" "share(np.abs(a - np.array([150, 152, 140]) / 255).max(2) < 0.02) > 0.1 and share(np.abs(a - np.array([150, 110, 80]) / 255).max(2) < 0.02) > 0.001" played.png
 
+# a railway round the lawn, on commandos' test vehicle, and a train that is too
+# long for its siding: that one stays out of the mission, which the game would
+# refuse with it
+mkdir -p levels/rail
+python3 - "$beside/commandos/testmap/vehicle.gltf" <<-'P'
+	import json, sys
+	level = json.load(open("levels/town/level.json"))
+	level["railway"] = {
+	    "vehicles": [{"id": "wagon", "path": sys.argv[1]}],
+	    "tracks": [{"id": "ring", "closed": True, "points": [[-15, -15], [15, -15], [15, 15], [-15, 15]]},
+	               {"id": "siding", "points": [[-18, 18], [-8, 18]]}],
+	    "trains": [{"id": "round", "track": "ring", "at": [10, 15], "speed": 8, "cars": [{"vehicle": "wagon"}] * 2,
+	                "stops": [{"at": [-15, 0], "wait": 5}]},
+	               {"id": "long", "track": "siding", "at": [-8, 18], "speed": 8, "cars": [{"vehicle": "wagon"}] * 2}],
+	}
+	json.dump(level, open("levels/rail/level.json", "w"))
+P
+rail=("$bin" levels/rail/level.json)
+ok "picture: a railway" "${rail[@]}" --press "F1" --shot rail.png
+ok "picture: its editor" "${rail[@]}" --press "F1,ONE" --shot rail_edit.png
+looks "rails and a train" "0.01 < $apart < 0.08" rail.png again.png
+looks "points and lines while it is edited" "0.002 < $apart < 0.05" rail_edit.png rail.png
+ok "a railway saved and exported" "${rail[@]}" --press "ctrl+E,ctrl+S" --shot no.png
+ok "and the mission has it, without the train that cannot run" python3 -c "
+import json
+m = json.load(open('levels/rail/build/mission.json'))
+assert [t['id'] for t in m['trains']] == ['round'], m['trains']
+assert [t['id'] for t in m['tracks']] == ['ring', 'siding'] and len(m['tracks'][0]['points']) == 4
+r = json.load(open('levels/rail/level.json'))['railway']
+assert [t['id'] for t in r['trains']] == ['round', 'long'], r['trains']"
+ok "commandos plays the railway" ./commandos levels/rail/build/mission.json --shot rail_played.png
+
 exits "a capture that is not there: exit 1" 1 "$bin" nowhere.ply --shot no.png
 exits "a level that is not there: exit 1" 1 "$bin" nowhere.json
 exits "an unknown flag: exit 2" 2 "$bin" --nonsense 1

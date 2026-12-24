@@ -18,12 +18,14 @@ import "core:os"
 import "st:mapgen"
 import "st:scene"
 import "st:terrain"
+import "st:tracks"
 import "cmd:actors"
 import "cmd:game"
 import "cmd:gamemap"
 import "cmd:geom"
 import "cmd:mission"
 import "cmd:nav"
+import "cmd:rail"
 
 S :: f32(0.005) // Krakow's world scale
 CORNER :: [2]f32{5, -3}
@@ -144,6 +146,7 @@ main :: proc() {
 	_ = geom.Point{}
 
 	gameplay_map(ter, g, at)
+	railway(ter, g)
 
 	fmt.printfln("\n%d failed", fails)
 	if fails > 0 do os.exit(1)
@@ -237,6 +240,86 @@ gameplay_map :: proc(ter: terrain.Terrain, g: scene.Game, at: [2]f32) {
 	before := w.player.position
 	run(&w, {move = {1, 0}}, 1)
 	check(w.player.position.x > before.x + 3 && abs(w.player.h - 10) < 0.2, "and walks across it")
+}
+
+// A railway drawn in the editor, through the export into the game: on a map
+// that is turned, a train runs round a ring, halts at its stop and goes on.
+railway :: proc(ter: terrain.Terrain, g: scene.Game) {
+	fmt.println("\n-- railway")
+	ter := ter
+	params := mapgen.default_params()
+	params.yaw = 25
+	m, _ := mapgen.build({terrain = &ter, world_scale = S, origin = g.origin, size = g.size, params = params})
+	defer gamemap.destroy(&m)
+	for p in gamemap.apply_edits(&m, nil, context.temp_allocator) do check(false, "stamp: %s", p.message)
+	map_path := "commandos_check.rail.map.json"
+	check(gamemap.save(m, map_path) == .None, "written %s", map_path)
+	defer os.remove(map_path)
+	defer os.remove(gamemap.bin_path(map_path, context.temp_allocator))
+
+	world :: proc(x, z: f32) -> [2]f32 {return (CORNER + [2]f32{x, z}) * S}
+	e: tracks.Editor
+	defer tracks.destroy_editor(&e)
+	ground := tracks.Ground{ter, true, 0, S}
+	v, err := rail.vehicle_load("../commandos/testmap/vehicle.gltf")
+	defer rail.vehicle_destroy(&v)
+	check(err == "", "commandos' test vehicle %s", err)
+	e.vehicles[tracks.add_vehicle(&e, "wagon", "../commandos/testmap/vehicle.gltf")] = &v
+	// round the building, off the capture on two sides
+	tracks.begin_draw(&e)
+	for p in ([][2]f32{{10, 10}, {70, 10}, {70, 70}, {10, 70}}) do tracks.click(&e, world(p.x, p.y), {}, S)
+	tracks.click(&e, world(10, 10), {.Point, 0, 0}, S)
+	tracks.rebuild(&e, ground)
+	put :: proc(e: ^tracks.Editor, p: [2]f32, ground: tracks.Ground) {
+		tracks.follow(e, p, S)
+		tracks.click(e, p, {}, S)
+		tracks.rebuild(e, ground)
+	}
+	check(tracks.begin_train(&e), "a train")
+	put(&e, world(40, 10), ground)
+	tracks.add_car(&e, 0, "wagon", S)
+	check(tracks.begin_stop(&e), "and a stop")
+	put(&e, world(10, 40), ground)
+	check(tracks.problem(&e, 0, S) == "", "the editor finds nothing wrong %s", tracks.problem(&e, 0, S))
+
+	text, _ := scene.export_mission(scene.Export_Input{
+		game = g, world_scale = S, ground = ter.lo,
+		id = "rail", source_level = "town.json", terrain_path = "town.spz",
+		map_path = map_path, map_frame = m.frame, game_map = &m, railway = e.way,
+	})
+	path := "commandos_check.rail.mission.json"
+	defer os.remove(path)
+	check(os.write_entire_file(path, transmute([]byte)text) == nil, "written %s", path)
+	lvl, ok := mission.load(path)
+	check(ok, "commandos mission.load, with a railway")
+	if !ok do return
+	check(len(lvl.railway.tracks) == 1 && abs(lvl.railway.tracks[0].length - e.lines[0].length) < 0.1,
+		"the same curve: %.2f m, in the editor %.2f m", lvl.railway.tracks[0].length, e.lines[0].length)
+
+	w := game.world_init(lvl)
+	defer game.world_destroy(&w)
+	w.player.position = {1, 1}
+	front :: proc(w: ^game.World) -> [2]f32 {
+		t := &w.trains[0].train
+		return rail.track_at(t.track, t.front).xy
+	}
+	near :: proc(a, b: [2]f32) -> bool {return math.hypot(a.x - b.x, a.y - b.y) < 0.3}
+	start := mp(&m, e.way.trains[0].at / S - CORNER)
+	halt := mp(&m, e.way.trains[0].stops[0].at / S - CORNER)
+	check(near(front(&w), start), "the train stands at %v, put at %v", front(&w), start)
+	check(math.hypot(start.x - halt.x, start.y - halt.y) > 30, "its stop is elsewhere")
+	// here and in the editor's own run
+	e.running = true
+	for _ in 0 ..< 60 * 40 {
+		game.update(&w, {}, 1.0 / 60)
+		tracks.run(&e, 1.0 / 60)
+		if w.trains[0].waiting do break
+	}
+	check(w.trains[0].waiting && near(front(&w), halt), "it halts at %v, asked at %v", front(&w), halt)
+	check(e.runs[0].waiting, "in the editor at the same moment")
+	for _ in 0 ..< 60 * 25 do game.update(&w, {}, 1.0 / 60)
+	check(!near(front(&w), halt), "and goes on")
+	check(w.outcome == .PLAYING, "nobody was run over")
 }
 
 // Local town metres -> map metres.

@@ -30,6 +30,7 @@ World_Terrain :: struct {
 	ok:          bool,
 	built_scale: f32, // world scale it was built with
 	build_ms:    f64,
+	builds:      int, // counts up with every build, also one that found nothing
 	view:        Terrain_View,
 	box:         Greybox,
 	cell_m:      f32,    // --cell: cell size in metres; 0 = automatic
@@ -49,6 +50,7 @@ world_terrain_build :: proc(d: ^Draw, wt: ^World_Terrain, v: Splat_View, world_s
 	terrain.destroy(&wt.t)
 	greybox_unload(&wt.box)
 	wt.ok = false
+	wt.builds += 1
 	wt.built_scale = world_scale
 	if v.count == 0 do return
 

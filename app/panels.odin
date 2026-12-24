@@ -3,7 +3,8 @@ package main
 // The panels: two windows of collapsible sections, sized to what they hold.
 //
 //   sandtable (left)   Level: the file, save / reload / export, the other
-//                      levels to open; Object: the selection; Terrain & map
+//                      levels to open; Objects: the selection; Tracks &
+//                      trains; Terrain & map
 //   View (right)       Look: camera and pixel-art settings; Pixel: the zoom
 //                      ends and tuning; Keys: every shortcut
 //
@@ -25,6 +26,7 @@ import "../artgrid"
 import "../editor"
 import "../pixelart"
 import "../scene"
+import "../tracks"
 
 LEVELS_ROOT    :: "levels"
 LEVELS_RESCAN  :: 2.0 // seconds between looks at levels/ while the list is open
@@ -91,7 +93,8 @@ panels :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 	fit_window(ctx, "sandtable", UI_LEFT_W, e.win.y)
 	if mu.begin_window(ctx, "sandtable", {UI_MARGIN, UI_MARGIN, UI_LEFT_W, 200}, opts) {
 		panel_level(ui, ps, e)
-		panel_object(ctx, e)
+		if !e.p.rails.on do panel_object(ctx, e)
+		panel_rails(ui, e)
 		panel_terrain(ctx, ps, e)
 		mu.end_window(ctx)
 	}
@@ -150,9 +153,11 @@ panel_level :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 	if len(e.load_err) > 0 do coloured(ctx, e.load_err, COL_BAD)
 
 	mu.layout_row(ctx, {-1})
-	if c, ok := e.cursor_game.?; ok {
-		value_row(ctx, "cursor", fmt.tprintf("%.1f, %.1f m", c.x, c.y))
-	}
+	// always there: a row that went when the mouse came onto the panel would
+	// move the buttons under it
+	at := "-"
+	if c, ok := e.cursor_game.?; ok do at = fmt.tprintf("%.1f, %.1f m", c.x, c.y)
+	value_row(ctx, "cursor", at)
 	third := (UI_LEFT_W - 2 * ctx.style.padding - 2 * ctx.style.spacing - 12) / 3
 	mu.layout_row(ctx, {third, third, -1})
 	if .SUBMIT in mu.button(ctx, "Save") do ui_press(ui, .S, cmd = true)
@@ -226,6 +231,104 @@ panel_object :: proc(ctx: ^mu.Context, e: Ui_Env) {
 	value_row(ctx, "snap", fmt.tprintf("%v, offset %+.2f m", act.snap, act.offset / max(p.world_scale, 1e-12)))
 	value_row(ctx, "align", fmt.tprintf("on, tilt %.1f°", tilt) if act.align else "off")
 	if !act.on_terrain && act.snap != .Plane do value_row(ctx, "", "off the terrain: edge extended")
+}
+
+// What the level has, and while they are edited (rails.on) what is selected.
+panel_rails :: proc(ui: ^Ui, e: Ui_Env) {
+	ctx := ui.ctx
+	p := e.p
+	r := &p.rails
+	ed := &r.ed
+	ws := p.world_scale
+	if .ACTIVE not_in mu.header(ctx, "Tracks & trains", {.EXPANDED}) do return
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, "Back to the objects (1)" if r.on else "Edit tracks (1)") do ui_press(ui, .ONE)
+	if len(ed.way.tracks) > 0 || r.on {
+		value_row(ctx, "level", fmt.tprintf("%d track%s, %d train%s", len(ed.way.tracks), "" if len(ed.way.tracks) == 1 else "s", len(ed.way.trains), "" if len(ed.way.trains) == 1 else "s"))
+	}
+	for t, i in ed.way.trains do if why := tracks.problem(ed, i, ws); why != "" {
+		mu.layout_row(ctx, {-1})
+		coloured(ctx, fmt.tprintf("%s: %s", t.id, why), COL_WARN)
+	}
+	if !r.on do return
+
+	quarter := (UI_LEFT_W - 2 * ctx.style.padding - 3 * ctx.style.spacing - 12) / 4
+	mu.layout_row(ctx, {quarter, quarter, quarter, -1})
+	if .SUBMIT in mu.button(ctx, "Track (A)") do ui_press(ui, .A)
+	if .SUBMIT in mu.button(ctx, "Train (T)") do ui_press(ui, .T)
+	if .SUBMIT in mu.button(ctx, "Stop (H)") do ui_press(ui, .H)
+	if .SUBMIT in mu.button(ctx, "Back (Spc)" if ed.running else "Run (Spc)") do ui_press(ui, .SPACE)
+	mu.layout_row(ctx, {-1})
+	coloured(ctx, rails_hint(ed), COL_DIM)
+	value_row(ctx, "history", fmt.tprintf("%d undo, %d redo", len(ed.undo), len(ed.redo)))
+	value_row(ctx, "selected", tracks.name(ed, ed.picked))
+	if ed.picked.kind == .None || ed.mode == .Move do return
+
+	half := (UI_LEFT_W - 2 * ctx.style.padding - ctx.style.spacing - 12) / 2
+	if k := tracks.picked_track(ed); k >= 0 && (ed.picked.kind == .Point || ed.picked.kind == .Track) {
+		t := ed.way.tracks[k]
+		value_row(ctx, "length", fmt.tprintf("%.0f m, %d points", ed.lines[k].length if k < len(ed.lines) else 0, len(t.points)))
+		if ed.mode == .Draw do return
+		mu.layout_row(ctx, {half, -1})
+		if .SUBMIT in mu.button(ctx, "Open the ring" if t.closed else "Close to a ring") && !tracks.set_closed(ed, k, !t.closed, ws) {
+			level_say(e.lv, true, "a ring takes 3 points")
+		}
+		if .SUBMIT in mu.button(ctx, "Run it the other way") do tracks.turn_track(ed, k, ws)
+		mu.layout_row(ctx, {-1})
+		if .SUBMIT in mu.button(ctx, "Delete the point" if ed.picked.kind == .Point else "Delete it and its trains") do ui_press(ui, .DELETE)
+		return
+	}
+
+	i := tracks.picked_train(ed)
+	if i < 0 || i >= len(ed.way.trains) do return
+	t := &ed.way.trains[i]
+	value_row(ctx, "train", fmt.tprintf("%.0f m, front at %.0f m of %s", tracks.train_length(ed, t^), rails_metres(p, i, t.at), t.track))
+	mu.layout_row(ctx, {UI_KEY_W, -1})
+	mu.label(ctx, "speed")
+	r.speed = t.speed
+	if .CHANGE in mu.slider(ctx, &r.speed, 1, 25, 0.5, fmt.tprintf("%%.1f m/s, %.0f km/h", tracks.kmh(r.speed))) do tracks.set_speed(ed, i, r.speed)
+
+	// what a button changes is done after the rows, which are read from it
+	turn, remove := -1, -1
+	add := ""
+	mu.layout_row(ctx, {half, -1}) // two a row; over the cars, so they stay under the mouse
+	for v in ed.way.vehicles {
+		mu.push_id(ctx, v.id)
+		if .SUBMIT in mu.button(ctx, fmt.tprintf("+ %s", v.id)) do add = v.id
+		mu.pop_id(ctx)
+	}
+	small := i32(60)
+	for c, n in t.cars {
+		mu.push_id(ctx, uintptr(n + 1))
+		mu.layout_row(ctx, {UI_LEFT_W - 2 * ctx.style.padding - 2 * small - 2 * ctx.style.spacing - 12, small, -1})
+		coloured(ctx, fmt.tprintf("%d  %s%s", n + 1, c.vehicle, "  (turned)" if c.turned else ""), COL_VALUE)
+		if .SUBMIT in mu.button(ctx, "turn") do turn = n
+		if .SUBMIT in mu.button(ctx, "off") do remove = n
+		mu.pop_id(ctx)
+	}
+	wait_stop, wait := -1, f32(0)
+	for s, n in t.stops {
+		mu.push_id(ctx, uintptr(1000 + n))
+		mu.layout_row(ctx, {UI_KEY_W + 30, small, -1})
+		coloured(ctx, fmt.tprintf("stop %d, %.0f m", n + 1, rails_metres(p, i, s.at)), COL_VALUE if ed.picked == {.Stop, i, n} else COL_DIM)
+		if .SUBMIT in mu.button(ctx, "stays" if s.wait < 0 else "goes on") do wait_stop, wait = n, tracks.DEFAULT_WAIT if s.wait < 0 else -1
+		if s.wait >= 0 {
+			r.wait = s.wait
+			if .CHANGE in mu.slider(ctx, &r.wait, 0, 120, 1, "after %.0f s") do wait_stop, wait = n, r.wait
+		} else {
+			coloured(ctx, "for good", COL_DIM)
+		}
+		mu.pop_id(ctx)
+	}
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, "Delete the stop" if ed.picked.kind == .Stop else "Delete the train") do ui_press(ui, .DELETE)
+
+	switch {
+	case turn >= 0:   tracks.turn_car(ed, i, turn)
+	case remove >= 0: tracks.remove_car(ed, i, remove)
+	case add != "":   tracks.add_car(ed, i, add, ws)
+	case wait_stop >= 0: tracks.set_wait(ed, i, wait_stop, wait)
+	}
 }
 
 panel_terrain :: proc(ctx: ^mu.Context, ps: ^Panels, e: Ui_Env) {
@@ -368,6 +471,10 @@ KEYS_HELP := [?][2]string{
 	{"T, O", "reset, next model"},
 	{"B, V, F", "overlay, hide, print flags"},
 	{"ctrl+Z, +shift", "undo, redo"},
+	{"1", "tracks & trains, and back"},
+	{"A, T, H", "(tracks) track, train, stop"},
+	{"W, I, Del", "(tracks) move, insert, delete"},
+	{"Space", "(tracks) the trains run"},
 }
 
 panel_keys :: proc(ctx: ^mu.Context) {
