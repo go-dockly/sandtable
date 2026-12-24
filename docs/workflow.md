@@ -76,7 +76,7 @@ For a train that comes through. `1` switches the mouse from the objects to the t
 1. `A`, then click along the line. `Enter` ends it, a click on the first point closes a ring. For a train that comes and goes start and end well outside the capture.
 2. **Red** is where the track runs through something, orange where a train has too little room. Click the point, `W`, and move it. `I` adds a point where the cursor is.
 3. Drop `../models/train/locomotive.glb` on the window, `T`, and click where its front stands.
-4. Drop `freight_wagon_open.glb`: a wagon more behind it. The panel's `+` buttons add further ones.
+4. Drop `freight_wagon_open.glb` or `freight_wagon_covered.glb`: a wagon more behind it. The panel's `+` buttons add further ones.
 5. `H` and click where it should halt. Speed and how long it waits are in the panel.
 6. `Space`: it runs as it will in the game. `Space` again puts it back.
 

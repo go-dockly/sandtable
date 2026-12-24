@@ -14,10 +14,10 @@ import "cmd:mission"
 import "cmd:rail"
 
 // The room a train takes, metres: either side of the track's middle, and over
-// its ballast.
+// its ballast, the locomotive's chimney being 5.3 above the rails.
 CLEAR_SIDE :: f32(1.8)
 CLEAR_LOW  :: f32(0.3) // what is lower it runs over
-CLEAR_HIGH :: f32(4.3)
+CLEAR_HIGH :: f32(5.6)
 // Beside a track this much is a platform and may be there.
 PLATFORM :: f32(1.2)
 

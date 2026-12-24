@@ -63,8 +63,8 @@ what_may_stand_by_a_track :: proc(t: ^testing.T) {
 	laid(&f, false, {0, 30}, {50, 30}, {99, 30})
 	stand(&f, .Volume, "platform", 5, 31.5, 10, 5, 1.1)
 	stand(&f, .Wall, "wall", 20, 31.5, 10, 0.5, 2.5) // a platform's distance, but taller
-	stand(&f, .Tree, "canopy", 35, 28, 5, 5, 9, bottom = 5) // over the train
-	stand(&f, .Tree, "low", 45, 28, 5, 5, 9, bottom = 3)
+	stand(&f, .Tree, "canopy", 35, 28, 5, 5, 9, bottom = 6) // over the train
+	stand(&f, .Tree, "low", 45, 28, 5, 5, 9, bottom = 5) // over a wagon, not over a chimney
 	stand(&f, .Volume, "kerb", 55, 28, 5, 5, 0.2)
 	stand(&f, .Prop, "prop:3", 65, 28, 4, 5, 1.5)
 	list := obstacles(&f.e, &f.m, S)

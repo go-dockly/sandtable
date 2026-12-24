@@ -46,7 +46,7 @@ While tracks are edited they are held against the gameplay map: the buildings, w
 
 It is a warning. The game does not mind, and the export only mentions it: a tunnel mouth in a hillside house may be just what you want.
 
-Left out on purpose: anything up to 1.2 m high beside the track, which is a platform; what is under 30 cm, which a train runs over; and what begins 4.3 m up or higher, such as a high crown.
+Left out on purpose: anything up to 1.2 m high beside the track, which is a platform; what is under 30 cm, which a train runs over; and what begins 5.6 m up or higher, such as a high crown.
 
 A footprint in the map may be up to a metre larger than the house, so orange close to a wall can be nothing. The part of a track outside the map is not looked at. If the map is wrong (a house taken for a tree, haze taken for a wall), an [edit](workflow.md#3-the-gameplay-map) with the id from the warning puts it right for the track and for the guards.
 
@@ -65,7 +65,9 @@ The game does not load a mission with a train it cannot run, so sandtable leaves
 
 Any `.glb` whose parts are named so that the game finds what turns and where it couples: `wheel_1`, `wheel_2` (or `driver_1` for the wheels of a locomotive), `buffer_front`, `buffer_rear`, `hook_`, `shackle_`, `link_` and `chimney_1`. In metres, y up, facing +z, y = 0 on top of the rails. The list with every detail is at the top of commandos' [`rail/vehicle.odin`](https://github.com/go-dockly/commandos/blob/main/rail/vehicle.odin). Only a train with a `driver_1` pulls; wagons alone stand still.
 
-Ready ones are in [models](https://github.com/go-dockly/models): `train/locomotive.glb`, `train/freight_wagon_open.glb` and `train/freight_wagon_open_torn.glb`.
+Ready ones are in [models](https://github.com/go-dockly/models): `train/locomotive.glb`, `train/freight_wagon_open.glb`, `train/freight_wagon_open_torn.glb` and `train/freight_wagon_covered.glb`. They couple in any order, either way round.
+
+The covered wagon has sliding doors: a clip called `doors` in the `.glb`, shut at its start and open at its end. They open when the train halts at a stop and are shut again before it leaves, here with `Space` as in the game. Give the stop 5 s or more, or they turn back halfway; one it stays at leaves them open.
 
 ## In the files
 
