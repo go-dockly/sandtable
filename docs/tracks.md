@@ -69,6 +69,8 @@ Ready ones are in [models](https://github.com/go-dockly/models): `train/locomoti
 
 The covered wagon has sliding doors: a clip called `doors` in the `.glb`, shut at its start and open at its end. They open when the train halts at a stop and are shut again before it leaves, here with `Space` as in the game. Give the stop 5 s or more, or they turn back halfway; one it stays at leaves them open.
 
+In the game the player climbs in there with `E`, rides along unseen and gets out at the next stop. So a train he is to use needs two stops on the map, and room for a person beside the wagon at each: 1 m or more between its side and a wall. Its front halts at the stop, so the wagon stands a locomotive's 15 m behind it.
+
 ## In the files
 
 The level keeps them in its `railway` section (`scene/railway.odin`), places as world x, z like the objects', so they stay where they are on the capture when the game region changes. The export writes them as the mission's `vehicles`, `tracks` and `trains`, in map metres (commandos' `mission/trains.odin`). If `mission.base.json` has these too, the level's win and the export says so; a level without a railway leaves them alone.
