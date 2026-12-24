@@ -7,11 +7,12 @@ The short version:
 3. Look at the gameplay map (`Tab` until *Map*). Put right what it got wrong.
 4. Lay tracks: `1`, then `A` and a click a point. Keep them out of the red.
 5. Put the start, the way out and the guards there: `2`, then `T`, `H`, `A`. `Space`: they walk.
-6. `ctrl+S`, `ctrl+E`, then `./commandos ../sandtable/levels/NAME/build/mission.json`.
+6. Set how far one can zoom: `8`, `9`, `0`.
+7. `ctrl+S`, `ctrl+E`, then `./commandos ../sandtable/levels/NAME/build/mission.json`.
 
-Steps 2 to 6 go round as often as you like: an export never changes what you made, only `build/`.
+Steps 2 to 7 go round as often as you like: an export never changes what you made, only `build/`.
 
-Everything below is run from the `sandtable` folder, with the checkouts side by side as in [setup.md](setup.md). On a Mac `cmd` does what `ctrl` does here, except for the world scale: `ctrl+M` and `ctrl+N` there too.
+Never built it? [setup.md](setup.md) first: the toolchain, the checkouts side by side, and the build. Everything below is run from the `sandtable` folder. On a Mac `cmd` does what `ctrl` does here, except for the world scale: `ctrl+M` and `ctrl+N` there too.
 
 ## 1. The capture
 
@@ -27,10 +28,12 @@ The level is named after the file: `ctrl+S` writes `levels/home_baked/level.json
 
 | | How | If not |
 |---|---|---|
-| **Metres** | drop a car on the window and put it beside a captured one or a door. A car is about 4 m long, a door 2 m high | osplat's captures are in metres. For others hold `ctrl+M` or `ctrl+N` until the car fits, then `shift+Z`. If you know the scale: `--world-scale 0.005` |
+| **Metres** | drop a car on the window and put it beside a captured one or a door. A car is about 4 m long, a door 2 m high | osplat's captures are in metres. For others hold `ctrl+M` (the car grows) or `ctrl+N` (it shrinks) until it fits, then `shift+Z`. If you know the scale: `--world-scale 0.005` |
 | **Ground** | `Tab` once: the grey-box. The streets should be smooth, houses blocks on them | holes or steps where splats are thin: `--cell 1` for coarser cells. A cloud that is not upright has to be turned in osplat |
 
 `Tab` goes on to splats and grey-box together, the gameplay map, and back.
+
+**Getting around:** drag turns the view, `←` `→` by 90°, `shift` and drag moves it, scroll zooms, `R` brings it back. `C` switches to a free camera, for a look from close by. `F1` hides the panels; every key is listed in the *View* panel under *Keys*.
 
 `ctrl+S`. From now on open the level, not the capture: `./sandtable levels/home/level.json`.
 
@@ -104,7 +107,17 @@ What sandtable has no tool for, a title or something new the game reads, goes in
 }
 ```
 
-## 6. Export and play
+## 6. The look
+
+How far one can zoom and how big the art pixels are belongs to the level too. Do it once the place is right. The export passes it on, but commandos does not read it yet: for now it is how sandtable shows the level.
+
+1. `8`: now the zoom goes as far as you like. Zoom out to where the game should stop, `-` `=` until the pixels look right, `9`.
+2. Zoom in to where it should stop, `-` `=` again, `0`.
+3. `8` once more: scroll, and see whether it feels right. `ctrl+S`.
+
+The *View* panel has the rest: palette, outline, dither. Those are for looking only and are not kept in the level.
+
+## 7. Export and play
 
 `ctrl+E`. The line at the bottom says what was written and what to mind. Then
 

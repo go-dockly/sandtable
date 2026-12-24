@@ -23,17 +23,7 @@
 - A file that isn't a level, has broken JSON or comes from a newer version stops the app at startup, so nothing gets saved over it.
 - Duplicate or missing ids get fresh ones, and unknown fields are ignored. Each fix is printed as a warning.
 
-**How it tested:**
-- **Unit tests:** `odin test scene`, 7 pass.
-  - Three cars of two models, one deleted: save, load into a fresh editor, and every object comes back exactly. Saving again gives the same text byte for byte, and the next id carries on.
-  - Repairs: duplicate and missing ids, unknown snap modes, unknown assets, extra fields.
-  - Rejecting non-levels, broken JSON and newer versions.
-  - Asset ids from file names, relative paths both ways, and a real write and read on disk.
-- `odin test editor` (13) and `odin test terrain` (9) still pass. `odin check .` is clean with `-vet -strict-style`.
-- **Not run in a window.** As with Block 2, there was no display or GLB here. Worth trying:
-  1. Place a few cars, press `ctrl+S`, and close the window.
-  2. Run `./sandtable levels/krakow/level.json`. The cars and camera should be back.
-  3. Move one car and check that the HUD says "unsaved changes".
+How it is tested: [development.md](development.md).
 
 **Things to know:**
 - Positions are in world units, like everything else. Divide by `worldScale` for metres.

@@ -14,19 +14,14 @@
 - `shift+Z` rebuilds the terrain after you change the world scale.
 - `--terrain-export out/krakow` saves the height maps as 16-bit PGM images plus a JSON file with the grid position and height range.
 
-**How it tested:**
-- **Unit tests:** 9 pass, using a synthetic street with a 10% slope, a building with no ground under it, a tree, a car, stray splats in the sky and under the street. Pass at Krakow's 0.005 world scale.
-- **Synthetic town:**
-  - Open ground is within 3 cm of the true height (99th percentile), and ground under buildings averages 2 cm high.
-  - The car tilts 5.7° on the 10% slope, as it should.
-- **Wall fix:** the tests showed that wall splats beside a building pushed the ground up by about 25 cm. I changed how each cell's ground height is picked, and that error dropped to 2 cm.
+How it is tested: [development.md](development.md).
 
 **Things to know:**
 - Each map has one height per spot, so bridges, overhangs and interiors aren't represented.
 - Flat roofs wider than 40 m count as ground.
 
 ```
-./sandtable ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align
+./sandtable ../models/terrain/krakow.spz --world-scale 0.005 --model ../models/car/volkswagen_82.glb --align
 ```
 
 Press `Tab` to see the grey-box.

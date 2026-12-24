@@ -19,23 +19,14 @@
 - `F` prints the selected object as flags, now with `--model`. `shift+F` prints every object.
 - `T` resets the selected object to the command line's placement.
 
-**How it tested:**
-- **Unit tests:** `odin test editor`, 13 pass. They cover:
-  - Cursor rays through orthographic and perspective cameras, rebuilt with `core:math/linalg` like the app's. A ray from any projected point passes within 1 mm of it.
-  - Rays against turned, scaled boxes, including slanted rays and rays that start inside.
-  - Nearest-object picking, and objects hidden behind the terrain.
-  - The cursor on a sloped street with a building, at Krakow's 0.005 scale: it lands on the street, on the roof (not the ground behind it), or on the plane when there's no terrain.
-  - Click or drag, ids, stamping, move with commit and undo, and deleting mid-move.
-  - Settling on the slope, the roof, and under the building.
-- `odin test terrain`: still 9 pass. `odin check .` is clean.
-- **Not run in a window.** There was no display or GLB where this was built. Worth a try on Krakow: place three cars, select the middle one, move it, delete it.
+How it is tested: [development.md](development.md).
 
 **Things to know:**
 - Over a building with ground snap, the object goes to the ground under the roof, inside the building. Press `Z` for surface snap to put it on the roof.
 - `ctrl+S` saves the level ([scene.md](scene.md)); `F` / `shift+F` print the object, or every object, as flags.
 
 ```
-./sandtable ./models/terrain/krakow.spz --world-scale 0.005 --model ./models/car/volkswagen_82.glb --align
+./sandtable ../models/terrain/krakow.spz --world-scale 0.005 --model ../models/car/volkswagen_82.glb --align
 ```
 
 Press `A`, then click a few times along the street.
