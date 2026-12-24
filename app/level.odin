@@ -13,7 +13,8 @@ package main
 //   ctrl+S (cmd+S)   save
 //   ctrl+R (cmd+R)   reload from disk, dropping unsaved changes
 //   ctrl+E (cmd+E)   export the Commandos mission (scene/game.odin), the map
-//                    and the terrain into the level's build/
+//                    and the terrain into the level's build/. The same mission
+//                    is played here with 3 (playing.odin)
 //   drop a .json     open that level
 //
 // Never loses work by accident: a level that exists but was not opened is
@@ -399,31 +400,35 @@ level_cursor_game :: proc(lv: ^Level_State, p: ^Placement, wt: World_Terrain) ->
 // square metres a guard's replanning gets slow. A hint, not a limit.
 NAV_CELLS_HINT :: 200 * 200
 
-// ctrl+E: writes the mission, and the gameplay map next to it. The level
-// keeps the game section (region and paths) and the map's yaw, so the next
-// export maps to the same coordinates; save the level to keep them.
-level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: ^World_Terrain, wm: ^World_Map) {
+// A mission put together from the level as it stands.
+Level_Mission :: struct {
+	path:     string, // where the export writes it; its models' paths count from there
+	text:     string,
+	map_rel:  string,
+	game:     scene.Game,
+	stats:    scene.Export_Stats,
+	has_base: bool,
+	trains:   int,
+	left_out: []string, // trains the game would refuse, and why
+}
+
+// The mission ctrl+E writes and 3 plays, and with `write` the gameplay map's
+// files. The level itself keeps what it has. Temp allocated; problem: why
+// there is none.
+level_mission :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: ^World_Terrain, wm: ^World_Map, write: bool) -> (out: Level_Mission, problem: string) {
 	g, ok := level_game(lv, p, wt^)
-	if !ok {
-		level_say(lv, true, "export: no terrain and no objects, nothing to map")
-		return
-	}
-	mission_path := scene.resolve(lv.path, g.mission, context.temp_allocator)
+	if !ok do return out, "no terrain and no objects, nothing to map"
+	out.game = g
+	out.path = scene.resolve(lv.path, g.mission, context.temp_allocator)
 	base_path := scene.resolve(lv.path, g.base, context.temp_allocator) if len(g.base) > 0 else ""
 
 	base: json.Value
-	has_base := len(base_path) > 0 && os.exists(base_path)
-	if has_base {
+	out.has_base = len(base_path) > 0 && os.exists(base_path)
+	if out.has_base {
 		data, err := os.read_entire_file(base_path, context.temp_allocator)
-		if err != nil {
-			level_say(lv, true, "export: cannot read %s (%v): nothing written", base_path, err)
-			return
-		}
+		if err != nil do return out, fmt.tprintf("cannot read %s (%v)", base_path, err)
 		v, vok := scene.parse_mission(data, context.temp_allocator)
-		if !vok {
-			level_say(lv, true, "export: %s is not a JSON object: nothing written", base_path)
-			return
-		}
+		if !vok do return out, fmt.tprintf("%s is not a JSON object", base_path)
 		base = v
 	}
 
@@ -437,7 +442,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 			up       = inst.transform.up,
 		}
 		if a := asset_of(p, inst); a != nil {
-			e.asset = scene.relative(mission_path, a.path, context.temp_allocator)
+			e.asset = scene.relative(out.path, a.path, context.temp_allocator)
 			e.size_m = a.size // 0 for a missing model: a prop without a footprint
 		}
 		append(&objects, e)
@@ -445,21 +450,22 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 
 	// the gameplay map first, so the mission can point at it: the game plays
 	// every mission on one, so without a map there is no mission
-	if !world_map_build(d, wm, lv, p, wt^) {
-		level_say(lv, true, "export: no gameplay map (it is built from the capture's terrain): nothing written")
-		return
+	NO_MAP :: "no gameplay map (it is built from the capture's terrain)"
+	if write {
+		if !world_map_build(d, wm, lv, p, wt^) do return out, NO_MAP
+		rel, err := world_map_export(wm, lv, out.path)
+		if err != .None do return out, fmt.tprintf("map not written (%v)", err)
+		out.map_rel = rel
+	} else {
+		if !world_map_fresh(d, wm, lv, p, wt^) do return out, NO_MAP
+		out.map_rel = scene.relative(out.path, scene.resolve(lv.path, level_map_section(lv).file, context.temp_allocator), context.temp_allocator)
 	}
-	map_rel, merr := world_map_export(wm, lv, mission_path)
-	if merr != .None {
-		level_say(lv, true, "export: map not written (%v): nothing written", merr)
-		return
-	}
-	map_note := fmt.tprintf("map %s: %d buildings, %d trees%s", map_rel, wm.stats.buildings, wm.stats.trees,
-		fmt.tprintf(", %d edit problems", wm.problems) if wm.problems > 0 else "")
 
 	rails_update(d, p, wt)
-	way, left_out := rails_export(p, mission_path)
-	text, stats := scene.export_mission(scene.Export_Input{
+	way: tracks.Railway
+	way, out.left_out = rails_export(p, out.path)
+	out.trains = len(way.trains)
+	out.text, out.stats = scene.export_mission(scene.Export_Input{
 		game         = g,
 		world_scale  = p.world_scale,
 		ground       = wt.t.lo if wt.ok else 0,
@@ -467,16 +473,31 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 		base         = base,
 		id           = lv.id,
 		title        = lv.title,
-		source_level = scene.relative(mission_path, lv.path, context.temp_allocator),
-		terrain_path = scene.relative(mission_path, cloud_path, context.temp_allocator),
-		map_path     = map_rel,
+		source_level = scene.relative(out.path, lv.path, context.temp_allocator),
+		terrain_path = scene.relative(out.path, cloud_path, context.temp_allocator),
+		map_path     = out.map_rel,
 		map_frame    = wm.m.frame,
 		game_map     = &wm.m,
 		pixel        = lv.pixel,
 		railway      = way,
 		gameplay     = p.play.ed.g,
 	}, context.temp_allocator)
-	if err := write_level(mission_path, text); err != nil {
+	return
+}
+
+// ctrl+E: writes the mission, and the gameplay map next to it. The level
+// keeps the game section (region and paths) and the map's yaw, so the next
+// export maps to the same coordinates; save the level to keep them.
+level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: string, wt: ^World_Terrain, wm: ^World_Map) {
+	made, problem := level_mission(d, lv, p, cloud_path, wt, wm, write = true)
+	if problem != "" {
+		level_say(lv, true, "export: %s: nothing written", problem)
+		return
+	}
+	mission_path, stats, g := made.path, made.stats, made.game
+	map_note := fmt.tprintf("map %s: %d buildings, %d trees%s", made.map_rel, wm.stats.buildings, wm.stats.trees,
+		fmt.tprintf(", %d edit problems", wm.problems) if wm.problems > 0 else "")
+	if err := write_level(mission_path, made.text); err != nil {
 		level_say(lv, true, "export %s failed: %v", mission_path, err)
 		return
 	}
@@ -485,7 +506,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	g = lv.game.? // the strings g had are freed
 
 	notes := make([dynamic]string, context.temp_allocator)
-	append(&notes, ..left_out)
+	append(&notes, ..made.left_out)
 	rails_check(d, p, wt^, wm, lv)
 	play_update(d, p, wt^, wm, lv)
 	broken := 0
@@ -494,7 +515,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	in_the_way := 0
 	for ob in p.rails.obstacles do if ob.through do in_the_way += 1
 	if in_the_way > 0 do append(&notes, fmt.tprintf("tracks run through %d thing%s, see them with 1", in_the_way, "" if in_the_way == 1 else "s"))
-	if !has_base && gameplay.is_empty(p.play.ed.g) do append(&notes, "no guards or objective yet: 2")
+	if !made.has_base && gameplay.is_empty(p.play.ed.g) do append(&notes, "no guards or objective yet: 2")
 	if stats.outside > 0 do append(&notes, fmt.tprintf("%d object%s outside the region", stats.outside, "" if stats.outside == 1 else "s"))
 	if stats.grid_w * stats.grid_h > NAV_CELLS_HINT do append(&notes, fmt.tprintf("%dx%d m: large for the game's navigation, shrink \"size\" in the level", stats.grid_w, stats.grid_h))
 	if len(stats.replaced) > 0 {
@@ -517,6 +538,6 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 		}
 	}
 	level_say(lv, false, "exported %s: %d props%s, %dx%d m%s%s",
-		mission_path, stats.props, fmt.tprintf(", %d train%s", len(way.trains), "" if len(way.trains) == 1 else "s") if len(way.trains) > 0 else "", stats.grid_w, stats.grid_h,
+		mission_path, stats.props, fmt.tprintf(", %d train%s", made.trains, "" if made.trains == 1 else "s") if made.trains > 0 else "", stats.grid_w, stats.grid_h,
 		" | " if len(notes) > 0 else "", strings.join(notes[:], " | ", context.temp_allocator))
 }

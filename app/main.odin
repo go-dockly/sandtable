@@ -207,6 +207,7 @@ main :: proc() {
 			ps.open_level = ""
 		}
 		if files := window.dropped(); len(files) > 0 {
+			trial_stop(&d, &placement, &iso, &game_cam)
 			p := files[0]
 			if strings.has_suffix(strings.to_lower(p, context.temp_allocator), ".json") {
 				if m, ok := open_level(&d, p, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
@@ -249,69 +250,74 @@ main :: proc() {
 			}
 		}
 
+		// played: every key is the game's (playing.odin), and none of these
+		playing := placement.trial.on
 		cmd := window.cmd_down()
-		if window.pressed(.R) && !cmd {
+		if window.pressed(.R) && !cmd && !playing {
 			frame_views(&free_cam, &iso, view)
 		}
 		// ---- level -----------------------------------------------------------
-		if ui_key(&ui, .S, cmd = true) {
-			level_save(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
-		}
-		if ui_key(&ui, .E, cmd = true) {
-			level_export(&d, &lv, &placement, cloud_path, &ground_proxy, &game_map)
-		}
-		if ui_key(&ui, .R, cmd = true) {
-			switch {
-			case !os.exists(lv.path):
-				level_say(&lv, true, "%s: nothing saved yet", lv.path)
-			case level_dirty(&lv, &placement, cloud_path, ground_proxy.cell_m) && !level_confirmed(&lv, .Discard):
-				level_say(&lv, true, "unsaved changes: ctrl+R again to drop them and reload %s", lv.path)
-			case:
-				reload := strings.clone(lv.path, context.temp_allocator)
-				if m, ok := open_level(&d, reload, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
-					missing = m
-						apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
+		if !playing {
+			if ui_key(&ui, .S, cmd = true) {
+				level_save(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
+			}
+			if ui_key(&ui, .E, cmd = true) {
+				level_export(&d, &lv, &placement, cloud_path, &ground_proxy, &game_map)
+			}
+			if ui_key(&ui, .R, cmd = true) {
+				switch {
+				case !os.exists(lv.path):
+					level_say(&lv, true, "%s: nothing saved yet", lv.path)
+				case level_dirty(&lv, &placement, cloud_path, ground_proxy.cell_m) && !level_confirmed(&lv, .Discard):
+					level_say(&lv, true, "unsaved changes: ctrl+R again to drop them and reload %s", lv.path)
+				case:
+					reload := strings.clone(lv.path, context.temp_allocator)
+					if m, ok := open_level(&d, reload, &view, &cloud_path, &free_cam, &iso, &placement, &ground_proxy, &lv); ok {
+						missing = m
+							apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
+					}
 				}
 			}
+			if ui_key(&ui, .C) {
+				game_cam = !game_cam
+			}
+			if ui_key(&ui, .P) {
+				palette_mode = .Commandos if palette_mode == .Extracted else .Extracted
+				apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
+			}
+			shift := window.shift_down()
+			if (window.pressed(.Z) && shift && !cmd) || ps.rebuild {
+				ps.rebuild = false
+				world_terrain_build(&d, &ground_proxy, view, placement.world_scale)
+				if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
+			}
+			next_view: Maybe(Terrain_View) = ps.want_view
+			ps.want_view = nil
+			if window.pressed(.TAB) do next_view = Terrain_View((int(ground_proxy.view) + 1) % len(Terrain_View))
+			if v, ok := next_view.?; ok && v != ground_proxy.view {
+				ground_proxy.view = v
+				if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
+			}
+			// toggles, same letters as pixlsplat
+			if window.pressed(.Q) do cfg.quant = !cfg.quant
+			if window.pressed(.X) do cfg.crisp = !cfg.crisp
+			if window.pressed(.E) && !cmd do cfg.outline = !cfg.outline
+			if window.pressed(.S) && !cmd do cfg.ss = 3 - cfg.ss // 1 <-> 2
+			if window.pressed(.D) do cfg.dither = 0 if cfg.dither >= 1 else cfg.dither + 0.5
+			if window.pressed(.G) do grade_strength = 1 if grade_strength <= 0 else grade_strength - 0.5 // 1 -> 0.5 -> 0
 		}
-		if ui_key(&ui, .C) {
-			game_cam = !game_cam
-		}
-		if ui_key(&ui, .P) {
-			palette_mode = .Commandos if palette_mode == .Extracted else .Extracted
-			apply_palette(&d.post, palette_mode, view, placement_colors(&placement))
-		}
-		shift := window.shift_down()
-		if (window.pressed(.Z) && shift && !cmd) || ps.rebuild {
-			ps.rebuild = false
-			world_terrain_build(&d, &ground_proxy, view, placement.world_scale)
-			if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
-		}
-		next_view: Maybe(Terrain_View) = ps.want_view
-		ps.want_view = nil
-		if window.pressed(.TAB) do next_view = Terrain_View((int(ground_proxy.view) + 1) % len(Terrain_View))
-		if v, ok := next_view.?; ok && v != ground_proxy.view {
-			ground_proxy.view = v
-			if ground_proxy.view == .Map do world_map_build(&d, &game_map, &lv, &placement, ground_proxy)
-		}
-		// toggles, same letters as pixlsplat
-		if window.pressed(.Q) do cfg.quant = !cfg.quant
-		if window.pressed(.X) do cfg.crisp = !cfg.crisp
-		if window.pressed(.E) && !cmd do cfg.outline = !cfg.outline
-		if window.pressed(.S) && !cmd do cfg.ss = 3 - cfg.ss // 1 <-> 2
-		if window.pressed(.D) do cfg.dither = 0 if cfg.dither >= 1 else cfg.dither + 0.5
-		if window.pressed(.G) do grade_strength = 1 if grade_strength <= 0 else grade_strength - 0.5 // 1 -> 0.5 -> 0
 		// The extracted palette is built from the ungraded cloud, so the grade only
 		// goes with the fixed Commandos palette.
 		cfg.grade = grade_strength if palette_mode == .Commandos else 0
-		if window.pressed(.LEFT_BRACKET) do crisp_alpha = clamp(crisp_alpha - 0.05, 0.05, 0.95)
-		if window.pressed(.RIGHT_BRACKET) do crisp_alpha = clamp(crisp_alpha + 0.05, 0.05, 0.95)
+		if window.pressed(.LEFT_BRACKET) && !playing do crisp_alpha = clamp(crisp_alpha - 0.05, 0.05, 0.95)
+		if window.pressed(.RIGHT_BRACKET) && !playing do crisp_alpha = clamp(crisp_alpha + 0.05, 0.05, 0.95)
 
 		// ---- camera ----------------------------------------------------------
 		// a left press only turns the camera once it is a drag, so a click
 		// can place or select (editor.Click)
 		left_drag := placement.click.dragged
 		win := window.size()
+		if playing do trial_update(&placement, &iso, window.dt())
 		ws := placement.world_scale if placement.world_scale > 0 else 1
 		px := level_pixel(&lv, iso, ws)
 		camera: Camera
@@ -337,7 +343,7 @@ main :: proc() {
 			camera.target += shift
 			camera.position += shift
 			camera.fovy = f32(grid.h) / density
-			if !bench.ok && !cmd do pixel_keys(&ui, &lv, &tune, iso, ws, win.y, grid.scale)
+			if !bench.ok && !cmd && !playing do pixel_keys(&ui, &lv, &tune, iso, ws, win.y, grid.scale)
 		} else {
 			update_orbit(&free_cam, left_drag, use_mouse = !ui_mouse)
 			camera = free_cam
@@ -354,12 +360,14 @@ main :: proc() {
 		view_proj := proj_m * view_m
 
 		// ---- objects: keyboard, then mouse, then onto the terrain --------------
-		if ui_key(&ui, .ONE) do tool_toggle(&placement, &lv, .Tracks)
-		if ui_key(&ui, .TWO) do tool_toggle(&placement, &lv, .Gameplay)
-		switch tool(&placement) {
-		case .Tracks:   rails_keys(&ui, &lv, &placement)
-		case .Gameplay: play_keys(&ui, &lv, &placement)
-		case .Objects:  placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, window.dt(), ground_proxy.ok)
+		if !playing {
+			if ui_key(&ui, .ONE) do tool_toggle(&placement, &lv, .Tracks)
+			if ui_key(&ui, .TWO) do tool_toggle(&placement, &lv, .Gameplay)
+			switch tool(&placement) {
+			case .Tracks:   rails_keys(&ui, &lv, &placement)
+			case .Gameplay: play_keys(&ui, &lv, &placement)
+			case .Objects:  placement_keys(&placement, camera, max(view.extent, 1e-4) if view.count > 0 else 1, window.dt(), ground_proxy.ok)
+			}
 		}
 		mouse := window.mouse()
 		// the picture is drawn at grid.origin, grid.size (it overhangs the window)
@@ -369,18 +377,35 @@ main :: proc() {
 		overlay := Overlay{&d.canvas, view_proj, grid.origin, grid.size}
 		rails_update(&d, &placement, &ground_proxy)
 		on_scene := ray_ok && on_picture && !ui_mouse
-		if tool(&placement) == .Gameplay do play_update(&d, &placement, ground_proxy, &game_map, &lv)
-		switch tool(&placement) {
-		case .Tracks:   rails_mouse(&placement, overlay, ray, on_scene, mouse, ground_proxy.t, ground_proxy.ok)
-		case .Gameplay: play_mouse(&placement, overlay, ray, on_scene, mouse, ground_proxy, &game_map)
-		case .Objects:  placement_mouse(&placement, ray, on_scene, mouse, ground_proxy.t, ground_proxy.ok)
+		if playing { // the mouse is the camera's
+			editor.click_update(&placement.click, window.button_down(.LEFT), mouse)
+			rails_update(&d, &placement, &ground_proxy)
+		} else {
+			if tool(&placement) == .Gameplay do play_update(&d, &placement, ground_proxy, &game_map, &lv)
+			switch tool(&placement) {
+			case .Tracks:   rails_mouse(&placement, overlay, ray, on_scene, mouse, ground_proxy.t, ground_proxy.ok)
+			case .Gameplay: play_mouse(&placement, overlay, ray, on_scene, mouse, ground_proxy, &game_map)
+			case .Objects:  placement_mouse(&placement, ray, on_scene, mouse, ground_proxy.t, ground_proxy.ok)
+			}
+			rails_update(&d, &placement, &ground_proxy)
+			if tool(&placement) == .Tracks do rails_check(&d, &placement, ground_proxy, &game_map, &lv)
+			if tool(&placement) == .Gameplay {
+				play_update(&d, &placement, ground_proxy, &game_map, &lv)
+				play_run(&placement, &game_map, window.dt())
+			}
 		}
-		rails_update(&d, &placement, &ground_proxy)
-		if tool(&placement) == .Tracks do rails_check(&d, &placement, ground_proxy, &game_map, &lv)
-		if tool(&placement) == .Gameplay {
-			play_update(&d, &placement, ground_proxy, &game_map, &lv)
-			play_run(&placement, &game_map, window.dt())
+		switch {
+		case playing:
+			if window.pressed(.ESCAPE) || window.pressed(.THREE) do trial_stop(&d, &placement, &iso, &game_cam)
+		case ui_key(&ui, .THREE) && bench.seconds == 0:
+			here: Maybe([2]f32)
+			if window.shift_down() {
+				here = trial_here(ray, on_scene, &placement, ground_proxy)
+				if here == nil do level_say(&lv, true, "shift+3 begins where the mouse is: point at the ground")
+			}
+			if here != nil || !window.shift_down() do trial_start(&d, &lv, &placement, cloud_path, &ground_proxy, &game_map, &iso, &game_cam, here)
 		}
+		playing = placement.trial.on
 		placement_settle(&placement, ground_proxy.t, ground_proxy.ok)
 		if lv.baseline { // just opened: what "saved" looks like, once settled
 			delete(lv.saved)
@@ -397,21 +422,25 @@ main :: proc() {
 
 		// ---- outlines and panels, onto the canvas ----------------------------
 		draw.canvas_begin(&d.canvas, win, window.scale())
-		draw_placement_overlay(overlay, &placement, ground_proxy.t, ground_proxy.ok)
-		rails_overlay(overlay, &placement)
-		play_overlay(overlay, &placement, ground_proxy, &game_map)
-		panels(&ui, &ps, Ui_Env{
-			lv = &lv, p = &placement, wt = &ground_proxy, wm = &game_map,
-			cfg = &cfg, crisp_alpha = &crisp_alpha, grade = &grade_strength, tune = &tune,
-			palette = palette_mode, game_cam = game_cam, px = px, grid = grid,
-			view_height = iso.view_height, world_scale = ws, win = win, splats = int(view.count),
-			title = view.name if len(view.name) > 0 else path,
-			load_err = fmt.tprintf("load failed: %s", load_err) if load_err != "" else "",
-			model_err = model_err, dirty = dirty, missing = missing,
-			cursor_game = level_cursor_game(&lv, &placement, ground_proxy),
-		})
+		if playing {
+			trial_overlay(overlay, &placement, &game_map)
+		} else {
+			draw_placement_overlay(overlay, &placement, ground_proxy.t, ground_proxy.ok)
+			rails_overlay(overlay, &placement)
+			play_overlay(overlay, &placement, ground_proxy, &game_map)
+			panels(&ui, &ps, Ui_Env{
+				lv = &lv, p = &placement, wt = &ground_proxy, wm = &game_map,
+				cfg = &cfg, crisp_alpha = &crisp_alpha, grade = &grade_strength, tune = &tune,
+				palette = palette_mode, game_cam = game_cam, px = px, grid = grid,
+				view_height = iso.view_height, world_scale = ws, win = win, splats = int(view.count),
+				title = view.name if len(view.name) > 0 else path,
+				load_err = fmt.tprintf("load failed: %s", load_err) if load_err != "" else "",
+				model_err = model_err, dirty = dirty, missing = missing,
+				cursor_game = level_cursor_game(&lv, &placement, ground_proxy),
+			})
+		}
 		ui_end(&ui)
-		if ps.take_over do play_import(&lv, &placement, ground_proxy, &game_map)
+		if ps.take_over && !playing do play_import(&lv, &placement, ground_proxy, &game_map)
 		rails_update(&d, &placement, &ground_proxy) // what a click or the panel changed
 		tracks.run(&placement.rails.ed, window.dt())
 		draw_message(&ui, &lv, win)
@@ -441,7 +470,8 @@ main :: proc() {
 			pass := scene_begin(&d, f.enc, grid.w, grid.h, settings.ss)
 			if show_model do placement_draw(&d, &placement, view_proj)
 			rails_draw(&d, &placement, view_proj)
-			play_draw(&d, &placement, ground_proxy, &game_map)
+			if playing do trial_draw(&d, &placement, view_proj)
+			else do play_draw(&d, &placement, ground_proxy, &game_map)
 			if show_box do greybox_draw(&d, ground_proxy.box, view_proj)
 			if show_map do world_map_draw(&d, &game_map, view_proj)
 			if bench.ok do bench_draw(&d, &bench, &game_map)
@@ -462,6 +492,7 @@ main :: proc() {
 
 	if bench.seconds > 0 do bench_report(&bench, &game_map)
 
+	trial_stop(&d, &placement, &iso, &game_cam) // the view is the editor's again
 	// closing with unsaved changes: keep them next to the level
 	if len(opts.shot) == 0 do level_autosave(&lv, &placement, cloud_path, ground_proxy.cell_m, iso)
 	if gpu.errors > 0 {

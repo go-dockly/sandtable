@@ -198,6 +198,30 @@ turned = (90 - l['map']['yaw']) % 360
 assert abs(m['guards'][1]['facing'] - turned) < 0.2, (m['guards'][1], l['map']['yaw'])"
 ok "commandos plays it" ./commandos levels/play/build/mission.json --shot play_played.png
 
+# the same level played in the editor: on a copy without a build/, to see that
+# nothing is written; ctrl+E, ctrl+S and the editor's keys are the game's while
+# it runs, and Escape gives the editor back as it was
+mkdir -p levels/here && cp levels/play/level.json levels/here/level.json && cp levels/here/level.json here.json
+here=("$bin" levels/here/level.json)
+steps=$(printf 'D,%.0s' {1..25})
+ok "picture: the editor before" "${here[@]}" --press "F1" --shot here_before.png
+ok "picture: played" "${here[@]}" --press "F1,THREE" --shot here.png
+ok "picture: some steps on" "${here[@]}" --press "F1,THREE,${steps%,}" --shot here_on.png
+ok "played, every key pressed, and back" "${here[@]}" --press "F1,THREE,D,D,ctrl+E,ctrl+S,DELETE,TAB,C,Q,P,ONE,TWO,A,V,F,${steps}ESCAPE" --shot here_after.png
+looks "he is there, blue on any palette" "0.0001 < share((abs(r - 70 / 255) < 0.02) & (abs(g - 150 / 255) < 0.02) & (bl > 0.98)) < 0.01" here.png
+looks "he walks, and the view with him" "$apart > 0.05" here_on.png here.png
+looks "and the editor is as it was" "share(np.abs(a - b)[:650].max(2) > 0.02) < 0.0001" here_after.png here_before.png
+ok "nothing was written" cmp levels/here/level.json here.json
+if [ -e levels/here/build ]; then fail "and nothing exported"; else pass "and nothing exported"; fi
+python3 - <<-'P'
+	import json
+	level = json.load(open("levels/here/level.json"))
+	level["gameplay"]["spawn"] = [0, 8]
+	json.dump(level, open("levels/here/level.json", "w"))
+P
+ok "a start inside the car" "${here[@]}" --press "F1,THREE" --shot no.png
+says "is not played" "cannot play: the start has no room to stand"
+
 exits "a capture that is not there: exit 1" 1 "$bin" nowhere.ply --shot no.png
 exits "a level that is not there: exit 1" 1 "$bin" nowhere.json
 exits "an unknown flag: exit 2" 2 "$bin" --nonsense 1

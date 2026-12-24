@@ -7,7 +7,7 @@ The way of working is osplat's ([its docs/development.md](https://github.com/go-
 ```
 C="-collection:cmd=../commandos"
 odin build app -out:sandtable -o:speed $C
-odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,tracks,gameplay,gamemap,raildraw $C
+odin check app -vet -vet-packages:main,editor,scene,mapgen,terrain,artgrid,pixelart,tracks,gameplay,playing,gamemap,raildraw $C
 ./sandtable --check                  # the shaders, on this GPU
 testdata/run.sh ./sandtable          # the whole way on a made-up capture (needs numpy, Pillow)
 ```
@@ -21,6 +21,7 @@ odin test pixelart    # 7: the look's rules on small scenes: the vote, coverage,
 odin test artgrid     # 5: snapped render + shifted picture land every point where the true view does, the picture covers the window, the grid stays on the world, zoom resizes in buckets
 odin test tracks -collection:cmd=../commandos   # 13: drawing, rings, moving and inserting points, trains and stops kept on their track, undo / redo, running, what the game refuses, heights, what is in a track's way
 odin test gameplay -collection:cmd=../commandos # 7: rounds, moving, turning, one of each, undo / redo, what cannot work, ways and roofs, sight, guards walking
+odin test playing -collection:cmd=../commandos  # 6: a mission from its text, won and begun again, beginning anywhere, what the game refuses, keys on the screen, between map and world, long frames
 odin test scene -collection:cmd=../commandos    # 23: level round trip, the railway and the gameplay in the level and the mission, repairs, paths, the map section, the pixel section and its interpolation, the level list, the export's merge, its map and dropped 2D keys, a spawn on the map's open ground
 odin test mapgen -collection:cmd=../commandos   # 9: a turned synthetic town at Krakow's scale: alignment, buildings, a courtyard, a tree, walls high and low, edits, ids, at 1 and 0.5 m
 (cd ../commandos && odin test gamemap)         # 14: movement, ledges, ladders and roofs, links and abilities, sight by stance, cones, edits, files, speed
@@ -40,7 +41,7 @@ odin run tools/commandos_check -collection:cmd=../commandos -collection:st=.   #
 
 The projection, the sort and the splats' own maths are osplat's, checked by `osplat --check`.
 
-`testdata/run.sh` opens a made-up town (osplat's `tools/synth`) with a made-up car (owgpu's `testdata/car_glb.py`), draws every view with `--shot`, saves, opens again, exports, runs the speed test and has commandos play the export; then the same with a railway, with one through the house, and with guards. To see a view of your own the same way: `./sandtable LEVEL --shot out.png --press TAB,TAB,TAB`.
+`testdata/run.sh` opens a made-up town (osplat's `tools/synth`) with a made-up car (owgpu's `testdata/car_glb.py`), draws every view with `--shot`, saves, opens again, exports, runs the speed test and has commandos play the export; then the same with a railway, with one through the house, and with guards; and plays that last one in the editor. To see a view of your own the same way: `./sandtable LEVEL --shot out.png --press TAB,TAB,TAB`.
 
 ## CI
 
@@ -56,6 +57,7 @@ As in osplat, each folder is one Odin package. What can be tested without a wind
 | `editor/` | objects with stable ids, the select / place / move state machine, undo / redo, cursor rays, picking, click-or-drag, terrain snapping | `odin test editor` |
 | `tracks/` | tracks, trains and stops: drawing, moving, undo / redo, running them with commandos' `rail/`, and what is in their way on the map | `odin test tracks -collection:cmd=../commandos` |
 | `gameplay/` | the start, the objective, the way out and the guards: putting, moving, undo / redo, and what the game's code says to them on the map | `odin test gameplay -collection:cmd=../commandos` |
+| `playing/` | a level's mission played in the editor: commandos' `game/` on the text the export would write, and the way between its map and the capture | `odin test playing -collection:cmd=../commandos` |
 | `scene/` | the level file (read, write, repair, asset references, relative paths, the map section and its edits, the pixel section, the railway, the gameplay) and the Commandos export | `odin test scene -collection:cmd=../commandos` |
 | `artgrid/` | the game camera's art grid: a fixed density, the zoom as a fractional scale, the camera snapped to the grid and the remainder shifted on screen, target sizes in buckets | `odin test artgrid` |
 | `pixelart/` | the look: the pixel-art pass and the fractional upscale as shaders, both again on the CPU to hold them against (`reference.odin`), and the palettes | `odin test pixelart` |
@@ -71,6 +73,7 @@ As in osplat, each folder is one Odin package. What can be tested without a wind
 | `main.odin` | input, the frame: splats and objects into one target, then the pixel-art pass, then outlines and panels | pass order from `pixlsplat/src/main.odin` |
 | `placement.odin` | loaded models, mouse and keyboard editing, drawing, overlay, command line | |
 | `level.odin` | open, save, reload, autosave, missing models, export | |
+| `playing.odin` | playing the level: keys, the view, drawing | `commandos/main.odin`, `commandos/render/` |
 | `terrain_view.odin` | terrain build at load, grey-box | |
 | `ui.odin` | microui on owgpu's canvas: input in, commands out; shortcuts buttons can press | `odins-raylib/2D/gui/microui/rlmu` |
 | `panels.odin` | the panels | |

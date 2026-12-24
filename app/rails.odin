@@ -153,6 +153,7 @@ rails_draw :: proc(d: ^Draw, p: ^Placement, view_proj: Mat4) {
 	if !p.visible do return
 	m := view_proj * linalg.matrix4_scale([3]f32{p.world_scale, p.world_scale, p.world_scale})
 	if r.has_mesh do draw.solid_add(&d.solid, r.mesh, m, 1, .Two_Sided)
+	if p.trial.on do return // the game's trains run (playing.odin)
 	for &t in r.ed.runs do if t.train.track != nil do raildraw.train_add(&d.solid, &t.train, r.machines, m, SUN)
 }
 

@@ -168,6 +168,8 @@ panel_level :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 	if .SUBMIT in mu.button(ctx, "Save") do ui_press(ui, .S, cmd = true)
 	if .SUBMIT in mu.button(ctx, "Reload") do ui_press(ui, .R, cmd = true)
 	if .SUBMIT in mu.button(ctx, "Export") do ui_press(ui, .E, cmd = true)
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, "Play it here (3)") do ui_press(ui, .THREE)
 
 	if .ACTIVE in mu.treenode(ctx, "Levels") {
 		since := time.duration_seconds(time.tick_since(ps.levels_at))
@@ -562,6 +564,8 @@ KEYS_HELP := [?][2]string{
 	{"A, T, O, H", "(2) guard, start, goal, exit"},
 	{"W, I, Del, , .", "(2) move, insert, delete, turn"},
 	{"Space", "(2) the guards walk"},
+	{"3, Esc", "play the level, and back"},
+	{"shift+3", "play from the mouse on"},
 }
 
 panel_keys :: proc(ctx: ^mu.Context) {

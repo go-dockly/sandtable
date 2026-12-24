@@ -98,6 +98,8 @@ Who stands where. `2` switches the mouse to it.
 
 The lines are the ways the guards will really walk. What cannot work is said in the panel and drawn red: a guard inside a wall, a point he does not get to, no way to the objective. [More about it](gameplay.md): every key, guards on roofs, taking over a mission written by hand.
 
+`3` plays it: you are the one at the start. `Esc` brings you back, you move a guard, `3` again. `shift+3` begins where the mouse is, so a hard spot at the far end needs no walk. [More about it](playing.md).
+
 What sandtable has no tool for, a title or something new the game reads, goes into `mission.base.json` beside the level, by hand. sandtable reads it on every export and passes it on:
 
 ```json
@@ -129,7 +131,7 @@ odin build . -out:commandos -o:speed
 
 `WASD` and `shift` to run, `ctrl` to sneak, `E`, `R` to start again. The game draws its own plain map for now, not the splats.
 
-To change something: change it in sandtable, `ctrl+E`, start the game again.
+To try changes you need none of this: `3` in sandtable plays the same mission on the capture ([playing.md](playing.md)). Export when it is right.
 
 ## What goes into git
 
@@ -149,6 +151,7 @@ To change something: change it in sandtable, `ctrl+E`, start the game again.
 | `N edits not applied` | the console says which and why, mostly an id that is no longer there |
 | guards walk through a wall, or stop at nothing | look at the *Map* view: that is what they go by |
 | `mission: ... names no map` in commandos | that is `mission.base.json`; play `build/mission.json` |
+| `cannot play: ...` on `3` | the mission does not start in commandos either: the line says why |
 | `2 things in the gameplay cannot work` on export | press `2`: the panel names them |
 | `mission.base.json: guards ignored, the level has its own` | both have guards, and the level's are taken. Delete them in one of the two |
 | map edits are off after moving the region | their coordinates count from the map's corner: `origin` or `yaw` in the level was changed. Tracks and guards stay where they are |

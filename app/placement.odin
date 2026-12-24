@@ -80,6 +80,7 @@ Placement :: struct {
 	cursor_ok:   bool,
 	rails:       Rails, // tracks and trains (rails.odin)
 	play:        Play,  // the start, the objective, the way out, the guards (gameplay.odin)
+	trial:       Trial, // the mission being played (playing.odin)
 }
 
 // Splat captures are not in metres (Krakow: ~0.005 units per metre), GLBs are.
@@ -363,6 +364,7 @@ placement_reset :: proc(p: ^Placement, o: Options, v: Splat_View) {
 placement_destroy :: proc(p: ^Placement) {
 	for &a in p.assets do release_model_asset(&a)
 	delete(p.assets)
+	trial_destroy(&p.trial)
 	editor.destroy(&p.ed)
 	rails_destroy(&p.rails)
 	play_destroy(&p.play)

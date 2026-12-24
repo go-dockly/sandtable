@@ -39,7 +39,7 @@ In the panel: a guard's speed and how long he waits at each point, and how big t
 
 The export says how many things cannot work, and writes the mission all the same.
 
-`Space` lets the mission run with a player who only stands at the start, until somebody gets him. That shows what one look at the start does not: a guard whose round comes by. The trains stand still meanwhile.
+`Space` lets the mission run with a player who only stands at the start, until somebody gets him. That shows what one look at the start does not: a guard whose round comes by. The trains stand still meanwhile. To be the player yourself, trains and all: `3` ([playing.md](playing.md)).
 
 ## A mission written by hand
 

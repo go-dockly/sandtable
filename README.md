@@ -30,6 +30,7 @@ On WebGPU, in Odin on `vendor:wgpu`: the device, the window and the drawing are 
 | [workflow.md](docs/workflow.md) | **the guide**: from a scan to a mission, step by step |
 | [tracks.md](docs/tracks.md) | tracks and trains: keys, warnings, models |
 | [gameplay.md](docs/gameplay.md) | the start, the way out and the guards: keys, checks |
+| [playing.md](docs/playing.md) | playing the level in the editor |
 | [placement.md](docs/placement.md) | placing objects with the mouse |
 | [scene.md](docs/scene.md) | saving and reopening levels |
 | [height_map.md](docs/height_map.md) | the ground under the splats |
@@ -46,7 +47,7 @@ In short; [the guide](docs/workflow.md) has every step.
 2. **Place objects.** `A`, then click along the street: each click stamps a car that stands on the ground and tilts to the slope. Click a car to select it, `W` to move it, `,` `.` to turn it, `Delete` to remove it, `ctrl+Z` to undo.
 3. **Save.** `ctrl+S` writes `levels/krakow/level.json`. Reopen it tomorrow with `./sandtable levels/krakow/level.json`.
 4. **Lay tracks**, if a train comes through: `1`, then `A` and a click a point ([docs/tracks.md](docs/tracks.md)).
-5. **Put the start, the way out and the guards there**: `2`, then `T`, `H`, `A` and a click; `Space` lets them walk ([docs/gameplay.md](docs/gameplay.md)).
+5. **Put the start, the way out and the guards there**: `2`, then `T`, `H`, `A` and a click; `Space` lets them walk ([docs/gameplay.md](docs/gameplay.md)). `3` plays it, right here ([docs/playing.md](docs/playing.md)).
 6. **Export.** `ctrl+E` writes the level's `build/`: `map.json` and `map.bin`, the gameplay map (see *Gameplay map*), which holds everything solid (the capture's buildings, walls and trees, and the cars) at its real height; `mission.json`, your gameplay plus the cars as props, naming the map in `"map"`; and `terrain.*`, the terrain export. The game plays every mission on its map, so a level without a capture (no terrain, no map) does not export.
 7. **Play it.** `cd ../commandos && ./commandos ../sandtable/levels/krakow/build/mission.json`.
 
@@ -122,7 +123,7 @@ Editing the selected object (or the preview while placing):
 | `T` | back to the command line's placement, keeping the model |
 | `F` | print as command-line flags (`shift+F`: every object) |
 
-Tracks and trains: `1`, see [below](#tracks-and-trains). The start, the way out and the guards: `2`, see [below](#gameplay).
+Tracks and trains: `1`, see [below](#tracks-and-trains). The start, the way out and the guards: `2`, see [below](#gameplay). Playing the level: `3`, see [below](#playing).
 
 Level (`cmd` instead of `ctrl` on a Mac):
 
@@ -176,7 +177,7 @@ Two windows of collapsible sections, in JetBrains Mono, drawn with microui; drag
 
 | Window | Section | Shows, does |
 |--------|---------|-------------|
-| sandtable (left) | Level | the level and its file, saved or not, missing models, the cursor in game coordinates; Save, Reload, Export; *Levels*: every `levels/<name>/level.json`, click to open |
+| sandtable (left) | Level | the level and its file, saved or not, missing models, the cursor in game coordinates; Save, Reload, Export, Play; *Levels*: every `levels/<name>/level.json`, click to open |
 | | Objects | count, mode, undo / redo, and for the selection: model, size in metres, scale, yaw, how many art pixels long it is on screen (sprite readability), position, snap, align, offset |
 | | Tracks & trains | how many, and what the game would refuse; while they are edited, what is in a track's way, the selected track, or the train: its speed, cars and stops |
 | | Gameplay | what there is; while it is edited, what cannot work, and the selected guard's speed, pause and direction |
@@ -202,6 +203,14 @@ Every key, what the warnings mean, what a model needs to run on rails: [docs/tra
 ![The start, the way out and two guards](docs/gameplay.png)
 
 Every key, guards on roofs, taking over a mission written by hand: [docs/gameplay.md](docs/gameplay.md).
+
+## Playing
+
+`3` plays the level as it stands, on the capture and in its look, without saving or exporting anything. What runs is commandos' own game on the mission `ctrl+E` would write. `shift+3` begins where the mouse is, to try one place. `Esc` gives the editor back as it was.
+
+![Hidden in a wagon, played in the editor](docs/playing.png)
+
+Keys and what is different from commandos: [docs/playing.md](docs/playing.md).
 
 ## The level file
 
