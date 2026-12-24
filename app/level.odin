@@ -28,6 +28,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 
+import "../gameplay"
 import "../mapgen"
 import "../terrain"
 import "../scene"
@@ -149,6 +150,7 @@ level_text :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: 
 		map_section  = lv.map_section,
 		pixel        = lv.pixel,
 		railway      = rails_relative(p.rails.ed.way, lv.path),
+		gameplay     = p.play.ed.g,
 	}
 	l := scene.build(&p.ed, paths, h)
 	return scene.encode(l)
@@ -169,7 +171,7 @@ level_confirmed :: proc(lv: ^Level_State, what: type_of(Level_State{}.confirm)) 
 
 level_dirty :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: f32) -> bool {
 	now := level_text(lv, p, cloud_path, cell_m, nil)
-	if len(lv.saved) == 0 do return len(p.ed.instances) > 0 || !tracks.is_empty(p.rails.ed.way) // nothing on disk yet
+	if len(lv.saved) == 0 do return len(p.ed.instances) > 0 || !tracks.is_empty(p.rails.ed.way) || !gameplay.is_empty(p.play.ed.g) // nothing on disk yet
 	return now != lv.saved
 }
 
@@ -203,14 +205,17 @@ level_save :: proc(lv: ^Level_State, p: ^Placement, cloud_path: string, cell_m: 
 	lv.ours = true
 	lv.confirm = .None
 	n := len(p.ed.instances)
-	level_say(lv, false, "saved %s: %d object%s%s", lv.path, n, "" if n == 1 else "s", level_trains(p))
+	level_say(lv, false, "saved %s: %d object%s%s", lv.path, n, "" if n == 1 else "s", level_rest(p))
 }
 
-// ", 1 track, 2 trains", or nothing for a level without. Temp allocated.
-level_trains :: proc(p: ^Placement) -> string {
+// ", 1 track, 2 trains, start, 3 guards": what a level has beside objects, or
+// nothing. Temp allocated.
+level_rest :: proc(p: ^Placement) -> string {
 	n, m := len(p.rails.ed.way.tracks), len(p.rails.ed.way.trains)
-	if n == 0 do return ""
-	return fmt.tprintf(", %d track%s, %d train%s", n, "" if n == 1 else "s", m, "" if m == 1 else "s")
+	text := ""
+	if n > 0 do text = fmt.tprintf(", %d track%s, %d train%s", n, "" if n == 1 else "s", m, "" if m == 1 else "s")
+	if gameplay.is_empty(p.play.ed.g) do return text
+	return fmt.tprintf("%s, %s", text, play_text(p.play.ed.g))
 }
 
 // Closing with unsaved changes: they go next to the level, not over it.
@@ -250,6 +255,7 @@ placement_apply_level :: proc(d: ^Draw, p: ^Placement, l: scene.Level, level_pat
 	}
 	tracks.reset(&p.rails.ed, way)
 	missing += rails_load(d, &p.rails)
+	gameplay.reset(&p.play.ed, gameplay.clone(l.gameplay))
 	p.world_scale = l.world_scale
 	p.max_tilt = l.max_tilt * math.RAD_PER_DEG
 	p.hover = 0
@@ -324,7 +330,7 @@ open_level :: proc(
 	lv.opened += 1
 	lv.baseline = true
 	n := len(p.ed.instances)
-	level_say(lv, missing > 0, "opened %s: %d object%s%s%s", path, n, "" if n == 1 else "s", level_trains(p),
+	level_say(lv, missing > 0, "opened %s: %d object%s%s%s", path, n, "" if n == 1 else "s", level_rest(p),
 		fmt.tprintf(", %d model%s missing", missing, "" if missing == 1 else "s") if missing > 0 else "")
 	return missing, true
 }
@@ -468,6 +474,7 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 		game_map     = &wm.m,
 		pixel        = lv.pixel,
 		railway      = way,
+		gameplay     = p.play.ed.g,
 	}, context.temp_allocator)
 	if err := write_level(mission_path, text); err != nil {
 		level_say(lv, true, "export %s failed: %v", mission_path, err)
@@ -480,14 +487,18 @@ level_export :: proc(d: ^Draw, lv: ^Level_State, p: ^Placement, cloud_path: stri
 	notes := make([dynamic]string, context.temp_allocator)
 	append(&notes, ..left_out)
 	rails_check(d, p, wt^, wm, lv)
+	play_update(d, p, wt^, wm, lv)
+	broken := 0
+	for n in p.play.check.notes do if n.bad do broken += 1
+	if broken > 0 do append(&notes, fmt.tprintf("%d thing%s in the gameplay cannot work, see with 2", broken, "" if broken == 1 else "s"))
 	in_the_way := 0
 	for ob in p.rails.obstacles do if ob.through do in_the_way += 1
 	if in_the_way > 0 do append(&notes, fmt.tprintf("tracks run through %d thing%s, see them with 1", in_the_way, "" if in_the_way == 1 else "s"))
-	if !has_base do append(&notes, fmt.tprintf("no %s: no guards or objective yet", g.base))
+	if !has_base && gameplay.is_empty(p.play.ed.g) do append(&notes, "no guards or objective yet: 2")
 	if stats.outside > 0 do append(&notes, fmt.tprintf("%d object%s outside the region", stats.outside, "" if stats.outside == 1 else "s"))
 	if stats.grid_w * stats.grid_h > NAV_CELLS_HINT do append(&notes, fmt.tprintf("%dx%d m: large for the game's navigation, shrink \"size\" in the level", stats.grid_w, stats.grid_h))
 	if len(stats.replaced) > 0 {
-		append(&notes, fmt.tprintf("%s: %s ignored, the level has its own railway", g.base, strings.join(stats.replaced, ", ", context.temp_allocator)))
+		append(&notes, fmt.tprintf("%s: %s ignored, the level has its own", g.base, strings.join(stats.replaced, ", ", context.temp_allocator)))
 	}
 	if new_section do append(&notes, "region set: ctrl+S keeps it")
 	append(&notes, map_note)

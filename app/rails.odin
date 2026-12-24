@@ -210,14 +210,21 @@ rails_mouse :: proc(p: ^Placement, o: Overlay, ray: editor.Ray, ray_ok: bool, mo
 	if !ray_ok do return
 	// on the ground, also behind a house: a track lies on it, and a point
 	// belongs under the mouse, not at the foot of the wall it is over
-	on_ground := false
-	if has_terrain do p.cursor, _, on_ground = terrain.raycast(ter, ray.origin, ray.dir, .Ground)
-	if !on_ground do p.cursor, _, on_ground = editor.ray_plane_y(ray, p.start.ground)
-	p.cursor_ok = on_ground
+	p.cursor, p.cursor_ok = cursor_ground(ray, ter, has_terrain, p.start.ground)
 	if e.mode == .Select || e.mode == .Draw do e.hover = rails_pick(p, o, ray, mouse)
 	if !p.cursor_ok do return
 	tracks.follow(e, p.cursor.xz, p.world_scale)
 	if clicked do tracks.click(e, p.cursor.xz, e.hover, p.world_scale)
+}
+
+// Where a ray meets the bare ground, whatever stands on it; off the capture
+// the plane at plane_y.
+cursor_ground :: proc(ray: editor.Ray, ter: terrain.Terrain, has_terrain: bool, plane_y: f32) -> (p: [3]f32, ok: bool) {
+	if has_terrain {
+		if hit, _, on := terrain.raycast(ter, ray.origin, ray.dir, .Ground); on do return hit, true
+	}
+	hit, _, on := editor.ray_plane_y(ray, plane_y)
+	return hit, on
 }
 
 RAILS_REACH :: f32(10) // points on screen: how near the mouse has to be

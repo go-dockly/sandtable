@@ -6,8 +6,8 @@ The short version:
 2. Place objects: drop a `.glb`, click along the street.
 3. Look at the gameplay map (`Tab` until *Map*). Put right what it got wrong.
 4. Lay tracks: `1`, then `A` and a click a point. Keep them out of the red.
-5. `ctrl+E`, `ctrl+S`. Only now read coordinates off the panel and write `mission.base.json`.
-6. `ctrl+E` again, then `./commandos ../sandtable/levels/NAME/build/mission.json`.
+5. Put the start, the way out and the guards there: `2`, then `T`, `H`, `A`. `Space`: they walk.
+6. `ctrl+S`, `ctrl+E`, then `./commandos ../sandtable/levels/NAME/build/mission.json`.
 
 Steps 2 to 6 go round as often as you like: an export never changes what you made, only `build/`.
 
@@ -50,7 +50,7 @@ Compare it with the splats. What to look for:
 - **Something solid in the street** that is only a haze of splats.
 - **The size.** Much over 200 × 200 m the guards think slowly. Cut out what you need: `"size"` and `"origin"` in the level's `game` section, which the first export writes.
 
-What is wrong is put right by an edit in the level file. Every building, tree and wall has an id made of its kind and place, `b:31,27`; `ctrl+E` writes them all into `build/map.json`, and a track that hits one names it. An example, a house taken for a tree:
+What is wrong is put right by an edit in the level file. Coordinates are metres from the map's corner, which the panel's *cursor* row shows once the level was exported and saved. Every building, tree and wall has an id made of its kind and place, `b:31,27`; `ctrl+E` writes them all into `build/map.json`, and a track that hits one names it. An example, a house taken for a tree:
 
 ```json
   "map": {
@@ -85,31 +85,24 @@ What a train does to a mission, worth knowing while you lay it: it kills whoever
 
 ## 5. The gameplay
 
-Who stands where is not made in sandtable but written by hand, in `mission.base.json` beside the level. sandtable reads it and never writes it.
+Who stands where. `2` switches the mouse to it.
 
-**Export once before you write coordinates**: `ctrl+E`, then `ctrl+S`. The first export fixes how the map is turned and where its corner is, and the level keeps that. From then on the panel's *cursor* row reads in the coordinates the game uses, metres from the map's corner, and they do not shift any more. Point at a spot, read it, write it down.
+1. `T` and click: the player starts here. `H` and click: he gets out here. `O` and click: what he is after; `E` within 4 m of it takes it, and only then is the way out open. Without an objective it is open from the start.
+2. `A` and click: a guard. Each further click is a point of his round, `Enter` ends it. With one click he has a post, and `,` `.` turn him.
+3. `Space`: the guards walk as in the game, each with what he sees, and the panel says whether one of them finds the player at the start. `Space` again stops them.
+
+![The start, the way out and two guards](gameplay.png)
+
+The lines are the ways the guards will really walk. What cannot work is said in the panel and drawn red: a guard inside a wall, a point he does not get to, no way to the objective. [More about it](gameplay.md): every key, guards on roofs, taking over a mission written by hand.
+
+What sandtable has no tool for, a title or something new the game reads, goes into `mission.base.json` beside the level, by hand. sandtable reads it on every export and passes it on:
 
 ```json
 {
   "id": "home",
-  "title": "The Village",
-  "playerSpawn": { "x": 4, "y": 21 },
-  "objective": { "id": "documents", "type": "retrieve", "x": 33, "y": 24 },
-  "extraction": { "x": 22, "y": 40, "radius": 3 },
-  "guards": [
-    { "id": "gate", "speed": 3, "pauseDuration": 2, "patrol": [ { "x": 34, "y": 14 }, { "x": 34, "y": 32 } ] },
-    { "id": "post", "speed": 3, "pauseDuration": 1, "patrol": [ { "x": 22, "y": 8 } ] }
-  ]
+  "title": "The Village"
 }
 ```
-
-| | |
-|---|---|
-| `objective` | `E` within 4 m of it takes it. Leave it out and the way out is open from the start |
-| `extraction` | where the mission is won. Without one it cannot be |
-| `patrol` | the round, again and again; the guard waits `pauseDuration` seconds at each point. One point is a post: he goes back to it |
-| `height` of a guard | the floor his round is on, metres: a walkable roof |
-| anything else | is passed on as it is |
 
 ## 6. Export and play
 
@@ -123,7 +116,7 @@ odin build . -out:commandos -o:speed
 
 `WASD` and `shift` to run, `ctrl` to sneak, `E`, `R` to start again. The game draws its own plain map for now, not the splats.
 
-To change something: change it in sandtable or in `mission.base.json`, `ctrl+E`, start the game again.
+To change something: change it in sandtable, `ctrl+E`, start the game again.
 
 ## What goes into git
 
@@ -143,4 +136,6 @@ To change something: change it in sandtable or in `mission.base.json`, `ctrl+E`,
 | `N edits not applied` | the console says which and why, mostly an id that is no longer there |
 | guards walk through a wall, or stop at nothing | look at the *Map* view: that is what they go by |
 | `mission: ... names no map` in commandos | that is `mission.base.json`; play `build/mission.json` |
-| spawns are off after moving the region | coordinates count from the map's corner: `origin` or `yaw` in the level was changed |
+| `2 things in the gameplay cannot work` on export | press `2`: the panel names them |
+| `mission.base.json: guards ignored, the level has its own` | both have guards, and the level's are taken. Delete them in one of the two |
+| map edits are off after moving the region | their coordinates count from the map's corner: `origin` or `yaw` in the level was changed. Tracks and guards stay where they are |

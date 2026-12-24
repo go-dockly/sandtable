@@ -4,7 +4,7 @@ package main
 //
 //   sandtable (left)   Level: the file, save / reload / export, the other
 //                      levels to open; Objects: the selection; Tracks &
-//                      trains; Terrain & map
+//                      trains; Gameplay; Terrain & map
 //   View (right)       Look: camera and pixel-art settings; Pixel: the zoom
 //                      ends and tuning; Keys: every shortcut
 //
@@ -24,6 +24,7 @@ import "../../owgpu/window"
 
 import "../artgrid"
 import "../editor"
+import "../gameplay"
 import "../pixelart"
 import "../scene"
 import "../tracks"
@@ -43,6 +44,7 @@ Panels :: struct {
 	open_level:  string,   // a level to open (temp allocated); "" none
 	want_view:   Maybe(Terrain_View),
 	rebuild:     bool,     // rebuild the terrain (shift+Z)
+	take_over:   bool,     // mission.base.json's gameplay into the level
 }
 
 panels_destroy :: proc(ps: ^Panels) {
@@ -87,6 +89,7 @@ panels :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 	ps.open_level = ""
 	ps.want_view = nil
 	ps.rebuild = false
+	ps.take_over = false
 	if !ui.visible do return
 	ctx := ui.ctx
 	opts := mu.Options{.NO_CLOSE, .NO_RESIZE}
@@ -94,8 +97,9 @@ panels :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
 	fit_window(ctx, "sandtable", UI_LEFT_W, e.win.y)
 	if mu.begin_window(ctx, "sandtable", {UI_MARGIN, UI_MARGIN, UI_LEFT_W, 200}, opts) {
 		panel_level(ui, ps, e)
-		if !e.p.rails.on do panel_object(ctx, e)
-		panel_rails(ui, e)
+		if tool(e.p) == .Objects do panel_object(ctx, e)
+		if tool(e.p) != .Gameplay do panel_rails(ui, e)
+		if tool(e.p) != .Tracks do panel_gameplay(ui, ps, e)
 		panel_terrain(ctx, ps, e)
 		mu.end_window(ctx)
 	}
@@ -340,6 +344,76 @@ panel_rails :: proc(ui: ^Ui, e: Ui_Env) {
 	}
 }
 
+// The start, the objective, the way out and the guards; while they are edited
+// (play.on) what is wrong with them and what is selected.
+panel_gameplay :: proc(ui: ^Ui, ps: ^Panels, e: Ui_Env) {
+	ctx := ui.ctx
+	y := &e.p.play
+	ed := &y.ed
+	if .ACTIVE not_in mu.header(ctx, "Gameplay", {.EXPANDED}) do return
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, "Back to the objects (2)" if y.on else "Edit start, guards .. (2)") do ui_press(ui, .TWO)
+	if !gameplay.is_empty(ed.g) || y.on do value_row(ctx, "level", play_text(ed.g))
+	if !y.on do return
+	mu.layout_row(ctx, {-1})
+	if y.base && gameplay.is_empty(ed.g) {
+		if .SUBMIT in mu.button(ctx, "Take over mission.base.json") do ps.take_over = true
+	}
+	for n, i in y.check.notes {
+		mu.layout_row(ctx, {-1})
+		if i == PANEL_OBSTACLES {
+			coloured(ctx, fmt.tprintf("and %d more", len(y.check.notes) - i), COL_WARN)
+			break
+		}
+		coloured(ctx, n.text, COL_BAD if n.bad else COL_WARN)
+	}
+	if !e.wm.ok do coloured(ctx, "no map: nothing is checked", COL_WARN)
+
+	half := (UI_LEFT_W - 2 * ctx.style.padding - ctx.style.spacing - 12) / 2
+	quarter := (UI_LEFT_W - 2 * ctx.style.padding - 3 * ctx.style.spacing - 12) / 4
+	mu.layout_row(ctx, {quarter, quarter, quarter, -1})
+	if .SUBMIT in mu.button(ctx, "Guard (A)") do ui_press(ui, .A)
+	if .SUBMIT in mu.button(ctx, "Start (T)") do ui_press(ui, .T)
+	if .SUBMIT in mu.button(ctx, "Goal (O)") do ui_press(ui, .O)
+	if .SUBMIT in mu.button(ctx, "Exit (H)") do ui_press(ui, .H)
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, "Stop them (Space)" if y.walk else "Let them walk (Space)") do ui_press(ui, .SPACE)
+	if y.run.on {
+		coloured(ctx, gameplay.run_text(y.run, ed.g), COL_VALUE if y.run.spotted < 0 else COL_WARN)
+		return
+	}
+	coloured(ctx, play_hint(y), COL_DIM)
+	value_row(ctx, "history", fmt.tprintf("%d undo, %d redo", len(ed.undo), len(ed.redo)))
+	value_row(ctx, "selected", gameplay.name(ed.g, ed.picked))
+	if ed.picked.kind == .None || ed.mode != .Select do return
+
+	if ed.picked.kind == .Exit do if x, has := ed.g.extraction.?; has {
+		mu.layout_row(ctx, {UI_KEY_W, -1})
+		mu.label(ctx, "radius")
+		y.radius = x.radius
+		if .CHANGE in mu.slider(ctx, &y.radius, 1, 20, 0.5, "%.1f m") do gameplay.set_radius(ed, y.radius)
+	}
+	i := gameplay.picked_guard(ed)
+	if i >= 0 {
+		g := ed.g.guards[i]
+		n := len(g.patrol)
+		value_row(ctx, "round", fmt.tprintf("%d points", n) if n > 1 else "none: he has a post")
+		if g.height != 0 do value_row(ctx, "floor", fmt.tprintf("a roof, %.1f m up", g.height))
+		mu.layout_row(ctx, {UI_KEY_W, -1})
+		mu.label(ctx, "speed")
+		y.speed = g.speed
+		if .CHANGE in mu.slider(ctx, &y.speed, 0.5, 6, 0.1, "%.1f m/s") do gameplay.set_speed(ed, i, y.speed)
+		mu.label(ctx, "waits")
+		y.pause = g.pause
+		if .CHANGE in mu.slider(ctx, &y.pause, 0, 20, 0.5, "%.1f s at a point") do gameplay.set_pause(ed, i, y.pause)
+		mu.layout_row(ctx, {half, -1})
+		if .SUBMIT in mu.button(ctx, "Turn left (,)") do ui_press(ui, .COMMA)
+		if .SUBMIT in mu.button(ctx, "Turn right (.)") do ui_press(ui, .PERIOD)
+	}
+	mu.layout_row(ctx, {-1})
+	if .SUBMIT in mu.button(ctx, fmt.tprintf("Delete %s", gameplay.name(ed.g, ed.picked))) do ui_press(ui, .DELETE)
+}
+
 panel_terrain :: proc(ctx: ^mu.Context, ps: ^Panels, e: Ui_Env) {
 	wt := e.wt
 	if .ACTIVE not_in mu.header(ctx, "Terrain & map", {.EXPANDED}) do return
@@ -484,6 +558,10 @@ KEYS_HELP := [?][2]string{
 	{"A, T, H", "(tracks) track, train, stop"},
 	{"W, I, Del", "(tracks) move, insert, delete"},
 	{"Space", "(tracks) the trains run"},
+	{"2", "start, guards .., and back"},
+	{"A, T, O, H", "(2) guard, start, goal, exit"},
+	{"W, I, Del, , .", "(2) move, insert, delete, turn"},
+	{"Space", "(2) the guards walk"},
 }
 
 panel_keys :: proc(ctx: ^mu.Context) {

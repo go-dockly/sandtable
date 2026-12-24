@@ -166,6 +166,38 @@ ok "picture: what is in its way" "$bin" levels/blocked/level.json --press "F1,ON
 looks "in red" "0.0005 < share((r > 0.9) & (abs(g - 70 / 255) < 0.05) & (abs(bl - 60 / 255) < 0.05)) < 0.02" blocked.png
 ok "commandos plays the railway" ./commandos levels/rail/build/mission.json --shot rail_played.png
 
+# the start, the way out and three guards, one of them in the house: the check
+# names him, the export passes everything on
+python3 - <<-'P'
+	import json, os
+	level = json.load(open("levels/town/level.json"))
+	guard = lambda i, facing, *patrol: {"id": i, "speed": 3, "pause": 1, "facing": facing, "patrol": patrol}
+	level["gameplay"] = {
+	    "spawn": [-18, 0], "objective": {"id": "plans", "type": "retrieve", "at": [12, 4]}, "extraction": {"at": [0, 18], "radius": 3},
+	    "guards": [guard("round", 0, [12, -12], [12, 12]), guard("post", 90, [0, -14]), guard("inside", 0, [0, 0])],
+	}
+	os.makedirs("levels/play", exist_ok=True)
+	json.dump(level, open("levels/play/level.json", "w"))
+P
+play=("$bin" levels/play/level.json)
+ok "picture: people" "${play[@]}" --press "F1" --shot play.png
+ok "picture: their editor" "${play[@]}" --press "F1,TWO" --shot play_edit.png
+ok "picture: they walk" "${play[@]}" --press "F1,TWO,SPACE" --shot play_walk.png
+looks "guards and a box, over the message line" "0.0002 < share(np.abs(a - b)[:650].max(2) > 0.1) < 0.01" play.png again.png
+looks "names, ways and the way out while they are edited" "0.001 < $apart < 0.05" play_edit.png play.png
+looks "and what they see while they walk" "0.0005 < $apart < 0.05" play_walk.png play_edit.png
+ok "a mission saved and exported" "${play[@]}" --press "ctrl+E,ctrl+S" --shot no.png
+says "with a word about the guard in the house" "1 thing in the gameplay cannot work"
+ok "and everything is in it" python3 -c "
+import json
+m = json.load(open('levels/play/build/mission.json'))
+l = json.load(open('levels/play/level.json'))
+assert [g['id'] for g in m['guards']] == [g['id'] for g in l['gameplay']['guards']] == ['round', 'post', 'inside']
+assert m['objective']['id'] == 'plans' and m['extraction']['radius'] == 3 and len(m['guards'][0]['patrol']) == 2
+turned = (90 - l['map']['yaw']) % 360
+assert abs(m['guards'][1]['facing'] - turned) < 0.2, (m['guards'][1], l['map']['yaw'])"
+ok "commandos plays it" ./commandos levels/play/build/mission.json --shot play_played.png
+
 exits "a capture that is not there: exit 1" 1 "$bin" nowhere.ply --shot no.png
 exits "a level that is not there: exit 1" 1 "$bin" nowhere.json
 exits "an unknown flag: exit 2" 2 "$bin" --nonsense 1

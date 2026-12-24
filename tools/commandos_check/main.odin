@@ -15,6 +15,7 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 
+import "st:gameplay"
 import "st:mapgen"
 import "st:scene"
 import "st:terrain"
@@ -147,6 +148,7 @@ main :: proc() {
 
 	gameplay_map(ter, g, at)
 	railway(ter, g)
+	guards(ter, g)
 
 	fmt.printfln("\n%d failed", fails)
 	if fails > 0 do os.exit(1)
@@ -320,6 +322,78 @@ railway :: proc(ter: terrain.Terrain, g: scene.Game) {
 	for _ in 0 ..< 60 * 25 do game.update(&w, {}, 1.0 / 60)
 	check(!near(front(&w), halt), "and goes on")
 	check(w.outcome == .PLAYING, "nobody was run over")
+}
+
+// A mission put together in the editor, through the export into the game, on a
+// map that is turned: everybody stands where he was put and looks where he was
+// turned to, and the guard walks the way the editor drew.
+guards :: proc(ter: terrain.Terrain, g: scene.Game) {
+	fmt.println("\n-- gameplay")
+	ter := ter
+	params := mapgen.default_params()
+	params.yaw = 25
+	m, _ := mapgen.build({terrain = &ter, world_scale = S, origin = g.origin, size = g.size, params = params})
+	defer gamemap.destroy(&m)
+	for p in gamemap.apply_edits(&m, nil, context.temp_allocator) do check(false, "stamp: %s", p.message)
+	map_path := "commandos_check.play.map.json"
+	check(gamemap.save(m, map_path) == .None, "written %s", map_path)
+	defer os.remove(map_path)
+	defer os.remove(gamemap.bin_path(map_path, context.temp_allocator))
+
+	e: gameplay.Editor
+	defer gameplay.destroy_editor(&e)
+	click :: proc(e: ^gameplay.Editor, x, z: f32) {gameplay.click(e, {at = (CORNER + [2]f32{x, z}) * S}, {})}
+	gameplay.begin_put(&e, .Start)
+	click(&e, 10, 15)
+	gameplay.begin_put(&e, .Objective)
+	click(&e, 28, 40)
+	gameplay.begin_put(&e, .Exit)
+	click(&e, 40, 55)
+	gameplay.begin_draw(&e) // round the house
+	click(&e, 25, 25)
+	click(&e, 55, 25)
+	gameplay.cancel(&e)
+	gameplay.cancel(&e)
+	gameplay.begin_draw(&e) // a post, looking along world +z
+	click(&e, 15, 30)
+	gameplay.cancel(&e)
+	gameplay.turn(&e, 90)
+	c := gameplay.check(e.g, &m)
+	defer gameplay.check_destroy(&c)
+	for n in c.notes do check(!n.bad, "the editor: %s", n.text)
+	check(len(c.ways) == 2, "it finds the guard's way there and back")
+
+	text, _ := scene.export_mission(scene.Export_Input{
+		game = g, world_scale = S, ground = ter.lo,
+		id = "play", source_level = "town.json", terrain_path = "town.spz",
+		map_path = map_path, map_frame = m.frame, game_map = &m, gameplay = e.g,
+	})
+	path := "commandos_check.play.mission.json"
+	defer os.remove(path)
+	check(os.write_entire_file(path, transmute([]byte)text) == nil, "written %s", path)
+	lvl, ok := mission.load(path)
+	check(ok, "commandos mission.load, with it")
+	if !ok do return
+	w := game.world_init(lvl)
+	defer game.world_destroy(&w)
+	near :: proc(a: geom.Point, b: [2]f32, within: f32) -> bool {return math.hypot(a.x - b.x, a.y - b.y) < within}
+	check(near(w.player.position, mp(&m, {10, 15}), 0.01), "the player starts where he was put %v", w.player.position)
+	check(near({lvl.extraction.x, lvl.extraction.y}, mp(&m, {40, 55}), 0.01) && lvl.extraction.radius == gameplay.DEFAULT_RADIUS, "the way out")
+	check(len(w.guards) == 2 && near(w.guards[0].position, mp(&m, {25, 25}), 0.01), "the guard %v", w.guards[0].position)
+	south := mp(&m, {55, 60}) - mp(&m, {55, 55})
+	f := w.guards[1].facing
+	check(near(f, south / 5, 0.01), "the post looks along world +z: %v", f)
+	arrived, strayed := false, f32(0)
+	for _ in 0 ..< 60 * 15 {
+		game.update(&w, {}, 1.0 / 60)
+		p := w.guards[0].position
+		arrived |= near(p, mp(&m, {55, 25}), 1)
+		off := max(f32)
+		for way in c.ways do for q in way.points do off = min(off, math.hypot(q.x - p.x, q.y - p.y))
+		strayed = max(strayed, off)
+	}
+	check(arrived && strayed < 1, "he walks the way the editor drew: %.2f m off at most", strayed)
+	check(w.outcome == .PLAYING, "and nobody is caught at the start")
 }
 
 // Local town metres -> map metres.

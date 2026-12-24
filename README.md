@@ -29,6 +29,7 @@ On WebGPU, in Odin on `vendor:wgpu`: the device, the window and the drawing are 
 |---|---|
 | [workflow.md](docs/workflow.md) | **the guide**: from a scan to a mission, step by step |
 | [tracks.md](docs/tracks.md) | tracks and trains: keys, warnings, models |
+| [gameplay.md](docs/gameplay.md) | the start, the way out and the guards: keys, checks |
 | [placement.md](docs/placement.md) | placing objects with the mouse |
 | [scene.md](docs/scene.md) | saving and reopening levels |
 | [height_map.md](docs/height_map.md) | the ground under the splats |
@@ -45,7 +46,7 @@ In short; [the guide](docs/workflow.md) has every step.
 2. **Place objects.** `A`, then click along the street: each click stamps a car that stands on the ground and tilts to the slope. Click a car to select it, `W` to move it, `,` `.` to turn it, `Delete` to remove it, `ctrl+Z` to undo.
 3. **Save.** `ctrl+S` writes `levels/krakow/level.json`. Reopen it tomorrow with `./sandtable levels/krakow/level.json`.
 4. **Lay tracks**, if a train comes through: `1`, then `A` and a click a point ([docs/tracks.md](docs/tracks.md)).
-5. **Write the gameplay** (spawn, guards, objective) in `levels/krakow/mission.base.json`, by hand; the Level panel shows the cursor in game coordinates (map metres once the level has a map).
+5. **Put the start, the way out and the guards there**: `2`, then `T`, `H`, `A` and a click; `Space` lets them walk ([docs/gameplay.md](docs/gameplay.md)).
 6. **Export.** `ctrl+E` writes the level's `build/`: `map.json` and `map.bin`, the gameplay map (see *Gameplay map*), which holds everything solid (the capture's buildings, walls and trees, and the cars) at its real height; `mission.json`, your gameplay plus the cars as props, naming the map in `"map"`; and `terrain.*`, the terrain export. The game plays every mission on its map, so a level without a capture (no terrain, no map) does not export.
 7. **Play it.** `cd ../commandos && ./commandos ../sandtable/levels/krakow/build/mission.json`.
 
@@ -55,8 +56,8 @@ One folder per level; what you edit sits at the top, what the editor writes from
 
 ```
 levels/krakow/
-  level.json            the level: capture, models, objects, map edits, pixel look, view
-  mission.base.json     your gameplay (spawn, guards, objective), merged into the export
+  level.json            the level: capture, models, objects, tracks, gameplay, map edits, pixel look, view
+  mission.base.json     what sandtable has no tool for (a title ..), by hand, merged into the export
   level.autosave.json   unsaved changes when the window closed (not in git)
   build/                ctrl+E
     mission.json        what commandos plays
@@ -121,7 +122,7 @@ Editing the selected object (or the preview while placing):
 | `T` | back to the command line's placement, keeping the model |
 | `F` | print as command-line flags (`shift+F`: every object) |
 
-Tracks and trains: `1` turns them on and off, see [below](#tracks-and-trains).
+Tracks and trains: `1`, see [below](#tracks-and-trains). The start, the way out and the guards: `2`, see [below](#gameplay).
 
 Level (`cmd` instead of `ctrl` on a Mac):
 
@@ -178,6 +179,7 @@ Two windows of collapsible sections, in JetBrains Mono, drawn with microui; drag
 | sandtable (left) | Level | the level and its file, saved or not, missing models, the cursor in game coordinates; Save, Reload, Export; *Levels*: every `levels/<name>/level.json`, click to open |
 | | Objects | count, mode, undo / redo, and for the selection: model, size in metres, scale, yaw, how many art pixels long it is on screen (sprite readability), position, snap, align, offset |
 | | Tracks & trains | how many, and what the game would refuse; while they are edited, what is in a track's way, the selected track, or the train: its speed, cars and stops |
+| | Gameplay | what there is; while it is edited, what cannot work, and the selected guard's speed, pause and direction |
 | | Terrain & map | the terrain grid and its classes; the view (splats, grey-box, both, map) and a rebuild; in the map view, the map's size, yaw, features and edits |
 | View (right) | Look | camera, palette, palette / hard splats / outline / supersample, dither, grade, alpha cut; splats drawn, art size, fps |
 | | Pixel | the pixel size now, the two ends, tuning and storing the ends |
@@ -192,6 +194,14 @@ Buttons press the same shortcuts as the keys, so either way runs the same code. 
 ![A track with a train and a stop](docs/tracks.png)
 
 Every key, what the warnings mean, what a model needs to run on rails: [docs/tracks.md](docs/tracks.md).
+
+## Gameplay
+
+`2` switches the mouse to who stands where. `T` puts the start, `O` the objective, `H` the way out, `A` a guard with a click a point of his round. The panel says what cannot work on the map, the lines are the ways the guards will walk, and `Space` lets them, as in the game, whose own code it is.
+
+![The start, the way out and two guards](docs/gameplay.png)
+
+Every key, guards on roofs, taking over a mission written by hand: [docs/gameplay.md](docs/gameplay.md).
 
 ## The level file
 
@@ -226,6 +236,7 @@ A level is a small JSON file (`levels/<name>/level.json`) that references the ca
 | `view` | the game camera, so a level reopens where you left it |
 | `assets` | the models, by id; objects refer to these ids, so one path change re-points every object of that model |
 | `railway` | the tracks and trains (`scene/railway.odin`): `vehicles` (models), `tracks` (`points` in world x, z, `closed`), `trains` (`at`, `speed`, `cars`, `stops`). Left out without any |
+| `gameplay` | the start, the objective, the way out and the guards (`scene/gameplay.odin`): `spawn`, `objective`, `extraction`, `guards`, each only if there is one; places in world x, z |
 | `position` | the pivot (bottom centre), world units |
 | `rotation` | Euler XYZ, radians |
 | `scale` | 1 = the GLB's real size |
@@ -250,13 +261,14 @@ Positions are map metres: the region turned by the map's yaw (see *Gameplay map*
 |---------------|------|
 | `map` | the gameplay map, written first: buildings, walls, trees, low walls and the cars (as props), with their heights. Everything solid is here |
 | `props` | every object, for drawing its GLB in the game later: asset, x, y, elevation (m), yaw, scale, tilt, size. Their solids are already in the map |
-| `playerSpawn`, `extraction`, `objective`, `guards`, anything else | the designer's `levels/krakow/mission.base.json`, untouched. Without one: no guards, and a spawn on open ground of the map near its middle. |
+| `playerSpawn`, `extraction`, `objective`, `guards` | the level's gameplay, in map metres; what it has not, from `mission.base.json`. Without a start in either: open ground of the map near its middle |
+| anything else | the designer's `levels/krakow/mission.base.json`, untouched |
 | `vehicles`, `tracks`, `trains` | the level's railway, in map metres. A level without one leaves the base's alone (commandos' `mission/trains.odin`; models relative to the exported mission) |
 | `sandtable` | the level it came from, the map's corner and yaw, world scale, ground height: how to map back |
 
 The game no longer reads `coordinateSpace`, `buildings`, `walls` or `cover`. If the base mission has them they are not written, and the export says so: make them map edits (`Volume`, `Building`) instead.
 
-Gameplay is never written by sandtable: keep it in the base file and re-export. The generated mission says so in its `sandtable.note`.
+`mission.base.json` is never written by sandtable. The generated mission says so in its `sandtable.note`.
 
 To play it (commandos takes the mission as its argument):
 
@@ -379,7 +391,7 @@ Limits: one height per x/z, so walls are steps between cells and bridges, overha
 | 3 | Levels: save, reopen, asset references, stable ids | done ([docs](docs/scene.md)) |
 | 4 | Asset browser and inspector | postponed: the keyboard does it for now |
 | 5 | Terrain: heightmaps, snapping, slope alignment, offset | done, before 2–4 ([docs](docs/height_map.md)) |
-| 6 | Commandos workflow | export ([docs](docs/game_export.md)), undo / redo, tracks and trains done; grid snapping, categories, duplicate and game camera preview to come |
+| 6 | Commandos workflow | export ([docs](docs/game_export.md)), undo / redo, tracks and trains, the start, the way out and the guards done; grid snapping, categories, duplicate and game camera preview to come |
 | 7 | Gameplay map ([spec](docs/map_spec.md)) | gamemap v0 in commandos, the automatic map, edits in the level, the map view and a guard's cone, the map export in map metres, commandos playing on the map, the speed test (`--bench`) done; grid tools for edits, and the splats in commandos, to come |
 
 Known limits:

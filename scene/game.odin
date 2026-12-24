@@ -16,13 +16,16 @@ package scene
 // region, kept in the level, so a car added later does not shift every
 // coordinate a designer has typed into the mission.
 //
-// What the game gets, merged into the designer's own mission.base.json
-// (spawn, guards, objective: everything sandtable does not know about):
+// What the game gets, merged into the designer's own mission.base.json, if
+// there is one:
 //
 //   map        the gameplay map, relative to the mission. Required: the game
 //              refuses a mission without one.
 //   props      every object, for drawing its GLB later: asset, position,
 //              elevation, yaw, scale, tilt, size. Their solids are in the map.
+//   playerSpawn, objective, extraction, guards
+//              what the level has of them (gameplay.odin): instead of the
+//              base's, each by itself.
 //   vehicles, tracks, trains
 //              the level's railway, if it has one: instead of the base's.
 //   sandtable  where it came from and how to map back.
@@ -37,6 +40,7 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 
+import "../gameplay"
 import "../terrain"
 import "../tracks"
 import "cmd:gamemap"
@@ -109,7 +113,7 @@ Export_Stats :: struct {
 	outside:        int,      // objects outside the region: not exported
 	grid_w, grid_h: int,      // the region, whole metres
 	dropped:        []string, // the base's 2D keys, not written: the game ignores them
-	replaced:       []string, // the base's railway keys, not written: the level's are
+	replaced:       []string, // the base's keys the level has itself: not written, the level's are
 }
 
 // Keys of the base the game no longer reads: its solids are in the map.
@@ -133,6 +137,7 @@ Export_Input :: struct {
 	game_map:     ^gamemap.Map,         // the map itself, for a spawn on open ground; nil: the region's middle
 	pixel:        Maybe(Pixel),         // the level's art size and zoom band, for the game's camera
 	railway:      tracks.Railway,       // paths relative to the mission file; only trains the game takes (tracks.problem)
+	gameplay:     gameplay.Gameplay,
 }
 
 // The keys the game reads, in the order they are written; the base's other
@@ -174,6 +179,8 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 	has_railway := !tracks.is_empty(in_.railway)
 	replaced := make([dynamic]string)
 	if has_railway do for k in RAILWAY_KEYS do if k in base do append(&replaced, k)
+	own := mission_gameplay(in_.gameplay, g, ws, in_.map_frame)
+	for k in MISSION_KEYS do if k in own && k in base do append(&replaced, k)
 	stats.replaced = slice.clone(replaced[:], allocator)
 
 	// ---- writing -------------------------------------------------------------------
@@ -197,6 +204,12 @@ export_mission :: proc(in_: Export_Input, allocator := context.allocator) -> (te
 	}
 
 	for k in MISSION_KEYS {
+		if mine, has := own[k]; has {
+			key(&b, &first, k)
+			if mine.one != "" do strings.write_string(&b, mine.one)
+			else do list(&b, mine.list)
+			continue
+		}
 		switch k {
 		case "id", "title":
 			if v, ok := base[k]; ok {

@@ -57,6 +57,7 @@ import "../../owgpu/draw"
 import "../../owgpu/window"
 
 import "../editor"
+import "../gameplay"
 import "../terrain"
 import "../tracks"
 
@@ -78,6 +79,7 @@ Placement :: struct {
 	cursor:      [3]f32, // where the cursor meets the ground
 	cursor_ok:   bool,
 	rails:       Rails, // tracks and trains (rails.odin)
+	play:        Play,  // the start, the objective, the way out, the guards (gameplay.odin)
 }
 
 // Splat captures are not in metres (Krakow: ~0.005 units per metre), GLBs are.
@@ -352,6 +354,7 @@ placement_reset :: proc(p: ^Placement, o: Options, v: Splat_View) {
 	p.hover = 0
 	editor.reset(&p.ed)
 	tracks.reset(&p.rails.ed)
+	gameplay.reset(&p.play.ed)
 	if len(p.assets) > 0 {
 		p.ed.selected = editor.add(&p.ed, p.start)
 	}
@@ -362,6 +365,7 @@ placement_destroy :: proc(p: ^Placement) {
 	delete(p.assets)
 	editor.destroy(&p.ed)
 	rails_destroy(&p.rails)
+	play_destroy(&p.play)
 	p^ = {}
 }
 
